@@ -1,5 +1,5 @@
 <?php
-//testt//
+//testtt//
 namespace App\Models;
 
 class Truck extends MYTModel
