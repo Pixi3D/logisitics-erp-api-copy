@@ -49,6 +49,7 @@ class Users extends MYTController
             return $response;
 
         $role = $this->request->getVar('role') ?: 'viewer';
+        $driver_id = $role === 'driver' ? ($this->request->getVar('driver_id') ?: null) : null;
 
         $data = [
             'first_name' => $this->request->getVar('first_name'),
@@ -56,7 +57,7 @@ class Users extends MYTController
             'email'      => $this->request->getVar('email'),
             'password'   => password_hash($this->request->getVar('password'), PASSWORD_BCRYPT),
             'role'       => $role,
-            'driver_id'  => $role === 'driver' ? ($this->request->getVar('driver_id') ?: null) : null,
+            'driver_id'  => $driver_id,
             'added_by'   => $this->requested_by,
             'added_on'   => date('Y-m-d H:i:s'),
         ];
@@ -68,6 +69,14 @@ class Users extends MYTController
             $this->db->transRollback();
             $response = $this->fail('Unable to add user. Please try again.');
         } else {
+            $new_user_id = $this->db->insertID();
+
+            if ($driver_id) {
+                $this->db->table('driver')
+                    ->where('id', $driver_id)
+                    ->update(['user_id' => $new_user_id]);
+            }
+
             $this->db->transCommit();
             $response = $this->respond(['response' => 'User added successfully.', 'status' => 'success']);
         }
@@ -94,14 +103,20 @@ class Users extends MYTController
             return $response;
         }
 
-        $role = $this->request->getVar('role') ?: 'viewer';
+        $role      = $this->request->getVar('role') ?: 'viewer';
+        $driver_id = $role === 'driver' ? ($this->request->getVar('driver_id') ?: null) : null;
+        $user_id   = $this->request->getVar('user_id');
+
+        // Fetch the current driver_id before overwriting it
+        $existing = $this->userModel->select('', ['id' => $user_id, 'is_deleted' => 0], 1);
+        $old_driver_id = $existing['driver_id'] ?? null;
 
         $data = [
             'first_name' => $this->request->getVar('first_name'),
             'last_name'  => $this->request->getVar('last_name'),
             'email'      => $this->request->getVar('email'),
             'role'       => $role,
-            'driver_id'  => $role === 'driver' ? ($this->request->getVar('driver_id') ?: null) : null,
+            'driver_id'  => $driver_id,
             'updated_by' => $this->requested_by,
             'updated_on' => date('Y-m-d H:i:s'),
         ];
@@ -118,6 +133,18 @@ class Users extends MYTController
             $this->db->transRollback();
             $response = $this->fail('Unable to update user. Please try again.');
         } else {
+            if ($old_driver_id && $old_driver_id !== $driver_id) {
+                $this->db->table('driver')
+                    ->where('id', $old_driver_id)
+                    ->update(['user_id' => null]);
+            }
+
+            if ($driver_id) {
+                $this->db->table('driver')
+                    ->where('id', $driver_id)
+                    ->update(['user_id' => $user_id]);
+            }
+
             $this->db->transCommit();
             $response = $this->respond(['response' => 'User updated successfully.', 'status' => 'success']);
         }

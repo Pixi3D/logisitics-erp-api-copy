@@ -101,7 +101,7 @@ $routes->post('users/create', 'Users::create');
 $routes->post('users/update', 'Users::update');
 $routes->post('users/delete', 'Users::delete');
 $routes->get('users/get_suggestions', 'Users::get_suggestions');
-$routes->get('get_drivers_suggestions', 'Users::get_drivers_suggestions');
+$routes->get('users/get_drivers_suggestions', 'Users::get_drivers_suggestions');
 
 // TRAIL
 $routes->get('trail/index', 'Trail::index');
