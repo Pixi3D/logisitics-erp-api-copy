@@ -1,0 +1,19 @@
+Scan the following files completely before writing any code:
+- app/Controllers/Templates.php
+- app/Models/Template.php
+- app/Models/Api_response.php
+
+Then create a full CRUD for the `[YOUR_TABLE_NAME]` table with this structure:
+[PASTE YOUR CREATE TABLE STATEMENT HERE]
+
+Requirements:
+- Controller goes in app/Controllers/[EntityName].php
+- Model goes in app/Models/[EntityName].php
+- Follow the EXACT same method structure, naming convention, response format, error handling, validation, and API logging pattern from Templates.php and Template.php
+- Methods to generate -> get(), create(), update(), delete(), change_status()
+- Use soft deletes (is_deleted = 1), never hard deletes
+- Populate added_by/updated_by from the authenticated user session/token
+- If there is a UNIQUE KEY, validate for duplicates on insert and update
+- If there is an enum field, validate against allowed values: [list them]
+- If a [entity]_attachment table exists, include attachment CRUD methods
+- Do NOT assume anything — derive all patterns strictly from the scanned template files

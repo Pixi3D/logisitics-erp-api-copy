@@ -1,0 +1,421 @@
+{
+	"info": {
+		"_postman_id": "2530a622-e7e8-4e39-a359-13353be4a2a2",
+		"name": "Gdm_profile",
+		"description": "Generic API",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+		"_exporter_id": "25128423",
+		"_collection_link": "https://galactic-shadow-646795.postman.co/workspace/API~7f3ac4a6-834c-4350-ae71-0cbf0d5345d2/collection/25128423-2530a622-e7e8-4e39-a359-13353be4a2a2?action=share&source=collection_link&creator=25128423"
+	},
+	"item": [
+		{
+			"name": "Gdm profile",
+			"item": [
+				{
+					"name": "Get",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "api-key",
+								"value": "{{api-key}}",
+								"type": "text"
+							},
+							{
+								"key": "user-key",
+								"value": "{{user-key}}",
+								"type": "text"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/gdm_profiles/get?requester={{requester}}&token={{token}}&full_name=&username=&role_id=&role_name=&user_id=&page=",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"gdm_profiles",
+								"get"
+							],
+							"query": [
+								{
+									"key": "requester",
+									"value": "{{requester}}"
+								},
+								{
+									"key": "token",
+									"value": "{{token}}"
+								},
+								 {
+									"key": "gdm_profile_id",
+									"value": "1"
+								 }
+
+							]
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Create",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "api-key",
+								"value": "{{api-key}}",
+								"type": "text"
+							},
+							{
+								"key": "user-key",
+								"value": "{{user-key}}",
+								"type": "text"
+							}
+						],
+						"body": {
+							"mode": "formdata",
+							"formdata": [
+								{
+									"key": "requester",
+									"value": "{{requester}}",
+									"type": "text"
+								},
+								{
+									"key": "token",
+									"value": "{{token}}",
+									"type": "text"
+								},
+								 {
+									"key": "patient_id",
+									"value": "",
+									"type": "text"
+								 },
+								 {
+									"key": "aog",
+									"value": "",
+									"type": "text"
+								 },
+								 {
+									"key": "fasting",
+									"value": "",
+									"type": "text"
+								 },
+								 {
+									"key": "glucose_load_1h",
+									"value": "",
+									"type": "text"
+								 },
+								 {
+									"key": "glucose_load_2h",
+									"value": "",
+									"type": "text"
+								 },
+								 {
+									"key": "insulin_use",
+									"value": "",
+									"type": "text"
+								 },
+								 {
+									"key": "handout_link",
+									"value": "",
+									"type": "text"
+								 }
+
+							]
+						},
+						"url": {
+							"raw": "{{base_url}}/gdm_profiles/create",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"gdm_profiles",
+								"create"
+							]
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Create Multiple",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "api-key",
+								"value": "{{api-key}}",
+								"type": "text"
+							}
+						],
+						"body": {
+							"mode": "formdata",
+							"formdata": [
+								{
+									"key": "requester",
+									"value": "{{requester}}",
+									"type": "text"
+								},
+								{
+									"key": "token",
+									"value": "{{token}}",
+									"type": "text"
+								},
+								 {
+									"key": "patient_id[]",
+									"value": "",
+									"type": "text"
+								 },
+								 {
+									"key": "aog[]",
+									"value": "",
+									"type": "text"
+								 },
+								 {
+									"key": "fasting[]",
+									"value": "",
+									"type": "text"
+								 },
+								 {
+									"key": "glucose_load_1h[]",
+									"value": "",
+									"type": "text"
+								 },
+								 {
+									"key": "glucose_load_2h[]",
+									"value": "",
+									"type": "text"
+								 },
+								 {
+									"key": "insulin_use[]",
+									"value": "",
+									"type": "text"
+								 },
+								 {
+									"key": "handout_link[]",
+									"value": "",
+									"type": "text"
+								 }
+
+							]
+						},
+						"url": {
+							"raw": "{{base_url}}/gdm_profiles/create_multiple",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"gdm_profiles",
+								"create_multiple"
+							]
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Update",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "api-key",
+								"value": "{{api-key}}",
+								"type": "text"
+							},
+							{
+								"key": "user-key",
+								"value": "{{user-key}}",
+								"type": "text"
+							}
+						],
+						"body": {
+							"mode": "formdata",
+							"formdata": [
+								{
+									"key": "requester",
+									"value": "{{requester}}",
+									"type": "text"
+								},
+								{
+									"key": "token",
+									"value": "{{token}}",
+									"type": "text"
+								},
+								 {
+									"key": "patient_id",
+									"value": "",
+									"type": "text"
+								 },
+								 {
+									"key": "aog",
+									"value": "",
+									"type": "text"
+								 },
+								 {
+									"key": "fasting",
+									"value": "",
+									"type": "text"
+								 },
+								 {
+									"key": "glucose_load_1h",
+									"value": "",
+									"type": "text"
+								 },
+								 {
+									"key": "glucose_load_2h",
+									"value": "",
+									"type": "text"
+								 },
+								 {
+									"key": "insulin_use",
+									"value": "",
+									"type": "text"
+								 },
+								 {
+									"key": "handout_link",
+									"value": "",
+									"type": "text"
+								 },
+								 {
+									"key": "gdm_profile_id",
+									"value": "1",
+									"type": "text"
+								 }
+
+							]
+						},
+						"url": {
+							"raw": "{{base_url}}/gdm_profiles/update",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"gdm_profiles",
+								"update"
+							]
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Delete",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "api-key",
+								"value": "{{api-key}}",
+								"type": "text"
+							},
+							{
+								"key": "user-key",
+								"value": "{{user-key}}",
+								"type": "text"
+							}
+						],
+						"body": {
+							"mode": "formdata",
+							"formdata": [
+								{
+									"key": "requester",
+									"value": "{{requester}}",
+									"type": "text"
+								},
+								{
+									"key": "token",
+									"value": "{{token}}",
+									"type": "text"
+								},
+								 {
+									"key": "gdm_profile_id",
+									"value": "1",
+									"type": "text"
+								 }
+
+							]
+						},
+						"url": {
+							"raw": "{{base_url}}/gdm_profiles/delete",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"gdm_profiles",
+								"delete"
+							]
+						}
+					},
+					"response": []
+				}
+			],
+			"description": "CRUD for gdm_profiles"
+		}
+	],
+	"event": [
+		{
+			"listen": "prerequest",
+			"script": {
+				"type": "text/javascript",
+				"exec": [
+					""
+				]
+			}
+		},
+		{
+			"listen": "test",
+			"script": {
+				"type": "text/javascript",
+				"exec": [
+					"pm.sendRequest(\"https://postman-echo.com/get\", function (err, response) {",
+					"    console.log(response.json());",
+					"});"
+				]
+			}
+		}
+	],
+	"variable": [
+		{
+			"key": "base_url",
+			"value": "http://localhost/core",
+			"type": "string"
+		},
+		{
+			"key": "api-key",
+			"value": "daccfc89-ff47-4ce1-99bf-5ad2d8f57282",
+			"type": "string"
+		},
+		{
+			"key": "token",
+			"value": "ZPO41QiShD9VMODy9Ef0Bl2TQD4qXVUA7uOiz9Iw7mmoeXYtgB8huyt2SDNRCSfbEHBsswQR5vFzzBG6meqYPu1ZXAt8GdwZaP13X4NjOALMdGqGSPFwTSVliqJs3FUf8RNlQtbceus5PW2A6KeHeJjytSGBA1GwaoscZv0wQRAi0O4lahqI4lsvE3WnUKlE8Z6k7EqckljHd5SndMZoXRyb98G5gMs5YvQPnfPp694jk2sPchm33QXybHGfuSIX",
+			"type": "string"
+		},
+		{
+			"key": "user-key",
+			"value": "MDC2ttxE0Pe6t8Mepb5Vtwt8dY5DX1f6zholjIKlLn7KjZ5RI3",
+			"type": "string"
+		},
+		{
+			"key": "requester",
+			"value": "1",
+			"type": "string"
+		},
+		{
+			"key": "username",
+			"value": "myt_admin",
+			"type": "string"
+		},
+		{
+			"key": "password",
+			"value": "M-yt0103",
+			"type": "string"
+		},
+		{
+			"key": "user_id",
+			"value": "1",
+			"type": "string"
+		},
+		{
+			"key": "main_url",
+			"value": "http://localhost/core",
+			"type": "string"
+		}
+	]
+}

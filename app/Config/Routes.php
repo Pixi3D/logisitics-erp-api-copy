@@ -1,141 +1,132 @@
 <?php
 
-use CodeIgniter\Router\RouteCollection;
+namespace Config;
 
-/**
- * @var RouteCollection $routes
+// Create a new instance of our RouteCollection class.
+$routes = Services::routes();
+
+// Load the system's routing file first, so that the app and ENVIRONMENT
+// can override as needed.
+if (is_file(SYSTEMPATH . 'Config/Routes.php')) {
+    require SYSTEMPATH . 'Config/Routes.php';
+}
+
+/*
+ * --------------------------------------------------------------------
+ * Router Setup
+ * --------------------------------------------------------------------
  */
+$routes->setDefaultNamespace('App\Controllers');
+$routes->setDefaultController('Home');
+$routes->setDefaultMethod('index');
+$routes->setTranslateURIDashes(false);
+$routes->set404Override();
+// The Auto Routing (Legacy) is very dangerous. It is easy to create vulnerable apps
+// where controller filters or CSRF protection are bypassed.
+// If you don't want to define all routes, please use the Auto Routing (Improved).
+// Set `$autoRoutesImproved` to true in `app/Config/Feature.php` and set the following to true.
+$routes->setAutoRoute(false);
+
+/*
+ * --------------------------------------------------------------------
+ * Route Definitions
+ * --------------------------------------------------------------------
+ */
+
+// We get a performance increase by specifying the default
+// route since we don't have to scan directories.
 $routes->get('/', 'Home::index');
 
-$routes->options('(:any)', static function () {
-    return response()->setStatusCode(200);
+// $routes->post('/login', 'Home::index');
+$routes->group('login', static function ($routes) {
+    $routes->post('', 'Login::index');
 });
 
-// LOGIN
-$routes->post('login', 'Login::index');
+// $routes->post('/logout', 'Home::index');
+$routes->group('logout', static function ($routes) {
+    $routes->post('', 'Logout::index');
+});
 
-// TRUCKS
-$routes->get('trucks/index',   'Trucks::index');
-$routes->get('trucks/search',  'Trucks::search');
-$routes->get('trucks/details', 'Trucks::details');
-$routes->post('trucks/create', 'Trucks::create');
-$routes->post('trucks/update', 'Trucks::update');
-$routes->post('trucks/delete', 'Trucks::delete');
-$routes->get('trucks/get_attachments', 'Trucks::get_attachments');
-$routes->get('trucks/download_attachment', 'Trucks::download_attachment');
-$routes->post('trucks/delete_attachment', 'Trucks::delete_attachment');
-$routes->get('trucks/get_suggestions', 'Trucks::get_suggestions');
+//pages routes
+$routes->post('/pages/insert_pages', 'Pages::insert_pages');
 
-// DRIVERS
-$routes->get('drivers/index',   'Drivers::index');
-$routes->get('drivers/search',  'Drivers::search');
-$routes->get('drivers/details', 'Drivers::details');
-$routes->post('drivers/create', 'Drivers::create');
-$routes->post('drivers/update', 'Drivers::update');
-$routes->post('drivers/delete', 'Drivers::delete');
-$routes->get('drivers/get_attachments',     'Drivers::get_attachments');
-$routes->get('drivers/download_attachment', 'Drivers::download_attachment');
-$routes->post('drivers/delete_attachment',  'Drivers::delete_attachment');
-$routes->get('drivers/get_suggestions', 'Drivers::get_suggestions');
+//permissions routes
+$routes->post('/permissions/insert_permissions', 'Permissions::insert_permissions');
 
-// HELPERS
-$routes->get('helpers/index',   'Helpers::index');
-$routes->get('helpers/search',  'Helpers::search');
-$routes->get('helpers/details', 'Helpers::details');
-$routes->post('helpers/create', 'Helpers::create');
-$routes->post('helpers/update', 'Helpers::update');
-$routes->post('helpers/delete', 'Helpers::delete');
-$routes->get('helpers/get_attachments',     'Helpers::get_attachments');
-$routes->get('helpers/download_attachment', 'Helpers::download_attachment');
-$routes->post('helpers/delete_attachment',  'Helpers::delete_attachment');
-$routes->get('helpers/get_suggestions', 'Helpers::get_suggestions');
+//user routes
+$routes->group('users', function($routes){
+    $routes->post('show/(:num)', 'Users::show/$1');
+});
 
-// CUSTOMERS
-$routes->get('customers/index',   'Customers::index');
-$routes->get('customers/search',  'Customers::search');
-$routes->get('customers/details', 'Customers::details');
-$routes->post('customers/create', 'Customers::create');
-$routes->post('customers/update', 'Customers::update');
-$routes->post('customers/delete', 'Customers::delete');
-$routes->get('customers/get_suggestions', 'Customers::get_suggestions');
-$routes->get('customers/get_contacts',    'Customers::get_contacts');
-$routes->get('customers/get_attachments', 'Customers::get_attachments');
-$routes->get('customers/download_attachment', 'Customers::download_attachment');
-$routes->post('customers/delete_attachment', 'Customers::delete_attachment');
+// Used to add routes to template functions [get, create, update, delete]
+function defaultRoutes($routes) {
+    $controller_directory = APPPATH . 'Controllers';
+    $controller_files = scandir($controller_directory);
 
-// CONTRACTS
-$routes->get('contracts/index',   'Contracts::index');
-$routes->get('contracts/search',  'Contracts::search');
-$routes->get('contracts/details', 'Contracts::details');
-$routes->post('contracts/create', 'Contracts::create');
-$routes->post('contracts/update', 'Contracts::update');
-$routes->post('contracts/delete', 'Contracts::delete');
-$routes->get('contracts/get_suggestions', 'Contracts::get_suggestions');
-$routes->get('contracts/trip_summary',    'Contracts::trip_summary');
-$routes->get('contracts/get_authorized_signatory',  'Contracts::get_authorized_signatory');
+    foreach ($controller_files as $file) {
+        if (is_file($controller_directory . '/' . $file) && pathinfo($file, PATHINFO_EXTENSION) === 'php') {
+            $controller_name = pathinfo($file, PATHINFO_FILENAME);
+            $resourceName = strtolower($controller_name);
 
-// CONTRACT ROUTES
-$routes->get('contract_routes/index',   'Contract_routes::index');
-$routes->post('contract_routes/create', 'Contract_routes::create');
-$routes->post('contract_routes/update', 'Contract_routes::update');
-$routes->post('contract_routes/delete', 'Contract_routes::delete');
+            $routes->group($resourceName, function($routes) use ($controller_name) {
+                $routes->get('get', $controller_name . '::get');
+                $routes->post('create', $controller_name . '::create');
+                $routes->post('create_multiple', $controller_name . '::create_multiple');
+                $routes->post('update_multiple', $controller_name . '::update_multiple');
+                $routes->post('update', $controller_name . '::update');
+                $routes->post('delete', $controller_name . '::delete');
+                $routes->post('reason', $controller_name . '::reason');
+                $routes->post('claim', $controller_name . '::claim');
+                $routes->post('change_password', $controller_name . '::change_password');
+                $routes->post('change_status', $controller_name . '::change_status');
+                $routes->get('get_specializations', $controller_name . '::get_specializations');
+                $routes->get('get_cities', $controller_name . '::get_cities');
+                $routes->get('get_hospitals', $controller_name . '::get_hospitals');
+                $routes->post('validate_tin_or', $controller_name . '::validate_tin_or');
+                $routes->post('update_gcash', $controller_name . '::update_gcash');
+                $routes->post('update_maya', $controller_name . '::update_maya');
+                $routes->post('update_atome', $controller_name . '::update_atome');
+                $routes->get('get_patient_transaction', $controller_name . '::get_patient_transaction');
+                $routes->get('get_general_reports', $controller_name . '::get_general_reports');
+                $routes->get('get_patient_reports', $controller_name . '::get_patient_reports');
+                $routes->get('get_gcash_transactions', $controller_name . '::get_gcash_transactions');
+                $routes->get('get_medrep_transactions', $controller_name . '::get_medrep_transactions');
+                $routes->get('get_hcp_transactions', $controller_name . '::get_hcp_transactions');
+                $routes->post('generate_otp', $controller_name . '::generate_otp');
+                $routes->post('forgot_password', $controller_name . '::forgot_password');
+                $routes->get('get_performance_reports', $controller_name . '::get_performance_reports');
+            });
+        }
+    }
+}
 
-// TRIPS
-$routes->get('trips/index',           'Trips::index');
-$routes->get('trips/search',          'Trips::search');
-$routes->get('trips/details',         'Trips::details');
-$routes->post('trips/create',         'Trips::create');
-$routes->post('trips/update',         'Trips::update');
-$routes->post('trips/delete',         'Trips::delete');
-$routes->get('trips/compute_billing', 'Trips::compute_billing');
-$routes->get('trips/get_contract_trip_info', 'Trips::get_contract_trip_info');
-$routes->get('trips/get_suggestions', 'Trips::get_suggestions');
-$routes->post('trucks/update_status', 'Trucks::update_status');
-$routes->post('trips/complete', 'Trips::complete');
-$routes->get('trips/get_available_assets', 'Trips::get_available_assets');
-$routes->post('trips/start', 'Trips::start');
+// Custom Routes
+// $routes->group('resource_name', function($routes) {
+//     $routes->get('get', 'Controller_names::get');
+//     $routes->post('post', 'Controller_names::post');
+// });
 
-// USERS
-$routes->get('users/index',   'Users::index');
-$routes->post('users/create', 'Users::create');
-$routes->post('users/update', 'Users::update');
-$routes->post('users/delete', 'Users::delete');
-$routes->get('users/get_suggestions', 'Users::get_suggestions');
-$routes->get('get_drivers_suggestions', 'Users::get_drivers_suggestions');
+// SMS inbound webhook — called by MAXXtext when a patient sends an SMS
+$routes->group('sms', function ($routes) {
+    $routes->post('inbound', 'Sms::inbound');
+});
 
-// TRAIL
-$routes->get('trail/index', 'Trail::index');
+defaultRoutes($routes);
 
-// CONTRACT BILLINGS
-$routes->get('contract_billings/index',   'Contract_billings::index');
-$routes->get('contract_billings/search',  'Contract_billings::search');
-$routes->get('contract_billings/details', 'Contract_billings::details');
-$routes->post('contract_billings/create', 'Contract_billings::create');
-$routes->post('contract_billings/update', 'Contract_billings::update');
-$routes->post('contract_billings/delete', 'Contract_billings::delete');
-$routes->get('contract_billings/get_unbilled_cycles', 'Contract_billings::get_unbilled_cycles');
-$routes->get('contract_billings/preview',             'Contract_billings::preview');
-$routes->get('contract_billing_payments/get_attachments',    'Contract_billing_payments::get_attachments');
-$routes->post('contract_billing_payments/upload_attachment',  'Contract_billing_payments::upload_attachment');
-$routes->post('contract_billing_payments/delete_attachment',  'Contract_billing_payments::delete_attachment');
-$routes->get('contract_billing_payments/download_attachment', 'Contract_billing_payments::download_attachment');
-$routes->get('contract_billings/get_suggestions',            'Contract_billings::get_suggestions');
-$routes->get('contract_billings/get_contracts_with_unbilled','Contract_billings::get_contracts_with_unbilled');
-$routes->post('contract_billings/create_batch',              'Contract_billings::create_batch');
 
-// REPORTS
-$routes->get('reports/get_accounts_receivable', 'Reports::get_accounts_receivable');
-
-// Banks
-$routes->get('banks/get_all',  'Banks::get_all');
-$routes->get('banks/search',   'Banks::search');
-$routes->post('banks/create',  'Banks::create');
-$routes->post('banks/update',  'Banks::update');
-$routes->post('banks/delete',  'Banks::delete');
-
-// CONTRACT BILLING PAYMENTS
-$routes->get('contract_billing_payments/index',   'Contract_billing_payments::index');
-$routes->get('contract_billing_payments/search',  'Contract_billing_payments::search');
-$routes->get('contract_billing_payments/details', 'Contract_billing_payments::details');
-$routes->post('contract_billing_payments/create', 'Contract_billing_payments::create');
-$routes->post('contract_billing_payments/delete', 'Contract_billing_payments::delete');
+/*
+ * --------------------------------------------------------------------
+ * Additional Routing
+ * --------------------------------------------------------------------
+ *
+ * There will often be times that you need additional routing and you
+ * need it to be able to override any defaults in this file. Environment
+ * based routes is one such time. require() additional route files here
+ * to make that happen.
+ *
+ * You will have access to the $routes object within that file without
+ * needing to reload it.
+ */
+if (is_file(APPPATH . 'Config/' . ENVIRONMENT . '/Routes.php')) {
+    require APPPATH . 'Config/' . ENVIRONMENT . '/Routes.php';
+}

@@ -1,0 +1,11 @@
+{
+  "name": "crudify",
+  "version": "1.0.0",
+  "description": "Autogenerate CRUD based on template for CI4 core of MYT Softdev Solutions.",
+  "main": "binary.js",
+  "scripts": {
+    "build": "pkg crudify.js"
+  },
+  "author": "Dio Kristoffer C. Yap",
+  "license": "ISC"
+}
