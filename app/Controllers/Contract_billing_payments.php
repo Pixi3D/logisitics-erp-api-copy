@@ -17,7 +17,6 @@ class Contract_billing_payments extends MYTController
         $this->_load_essentials();
     }
 
-    // GET contract_billing_payments/index
     public function index()
     {
         if (($response = $this->_api_verification('contract_billing_payments', 'index')) !== true)
