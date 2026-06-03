@@ -10,27 +10,11 @@ class Driver extends MYTModel
     protected $useAutoIncrement = true;
     protected $allowedFields    = [
         'first_name',
-        'middle_name',
         'last_name',
-        'suffix',
-        'birthdate',
-        'gender',
-        'civil_status',
-        'nationality',
-        'religion',
-        'email',
         'contact_number',
-        'address',
-        'emergency_contact_name',
-        'emergency_contact_number',
-        'emergency_contact_relationship',
-        'emergency_contact_address',
         'license_number',
         'license_expiry',
-        'sss_number',         
-        'pagibig_number',     
-        'philhealth_number',
-        'tin_number',    
+        'address',
         'status',
         'added_by',
         'added_on',
@@ -38,6 +22,7 @@ class Driver extends MYTModel
         'updated_on',
         'is_deleted'
     ];
+
     public function __construct()
 {
     parent::__construct();

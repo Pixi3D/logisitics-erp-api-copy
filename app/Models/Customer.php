@@ -8,25 +8,16 @@ class Customer extends MYTModel
 {
     protected $primaryKey       = 'id';
     protected $useAutoIncrement = true;
-    protected $allowedFields = [
-        'first_name', 'last_name',
-        'trade_name', 'bir_name',
-        'business_type',                     
-        'trade_address',
-        'trade_region', 'trade_province',         
-        'trade_city', 'trade_barangay',           
-        'trade_street',                           
-        'bir_address',
-        'bir_region', 'bir_province',             
-        'bir_city', 'bir_barangay',               
-        'bir_street',                             
-        'tin', 'term', 'credit_limit',
-        'vat_type', 'bir_2307',
-        'contact_person', 'contact_number',
-        'email', 'address',
-        'added_by', 'added_on',
-        'updated_by', 'updated_on',
-        'is_deleted',
+    protected $allowedFields    = [
+        'name',
+        'contact_person',
+        'contact_number',
+        'address',
+        'added_by',
+        'added_on',
+        'updated_by',
+        'updated_on',
+        'is_deleted'
     ];
 
     public function __construct()
@@ -42,7 +33,7 @@ class Customer extends MYTModel
 SELECT *
 FROM customer
 WHERE customer.is_deleted = 0
-ORDER BY customer.last_name ASC
+ORDER BY customer.name ASC
 EOT;
         $query = $database->query($sql);
         return $query ? $query->getResultArray() : false;
@@ -72,8 +63,7 @@ EOT;
         $binds = [];
 
         if ($name) {
-            $sql .= " AND (customer.first_name LIKE ? OR customer.last_name LIKE ?)";
-            $binds[] = '%' . $name . '%';
+            $sql    .= " AND customer.name LIKE ?";
             $binds[] = '%' . $name . '%';
         }
 
@@ -82,7 +72,7 @@ EOT;
             $binds[] = $status;
         }
 
-        $sql .= " ORDER BY customer.last_name ASC";
+        $sql .= " ORDER BY customer.name ASC";
 
         $query = $database->query($sql, $binds);
         return $query ? $query->getResultArray() : false;

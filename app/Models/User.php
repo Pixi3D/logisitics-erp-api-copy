@@ -15,7 +15,6 @@ class User extends Model
         'email',
         'password',
         'role',
-        'driver_id',
         'token',    
         'token_expiry', 
         'added_by',
@@ -40,20 +39,10 @@ class User extends Model
     {
         $database = \Config\Database::connect();
         $sql = <<<EOT
-SELECT 
-    u.id, 
-    u.first_name, 
-    u.last_name, 
-    u.email, 
-    u.role, 
-    u.driver_id, 
-    u.added_on, 
-    u.is_deleted,
-    CONCAT(d.first_name, ' ', d.last_name) AS driver_name
-FROM user u
-LEFT JOIN driver d ON u.driver_id = d.id
-WHERE u.is_deleted = 0
-ORDER BY u.last_name ASC, u.first_name ASC
+SELECT id, first_name, last_name, email, role, added_on, is_deleted
+FROM user
+WHERE is_deleted = 0
+ORDER BY last_name ASC, first_name ASC
 EOT;
         $query = $database->query($sql);
         return $query ? $query->getResultArray() : false;

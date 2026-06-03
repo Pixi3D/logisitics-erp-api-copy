@@ -48,15 +48,12 @@ class Users extends MYTController
         if (($response = $this->_verify_requester($token)) !== true)
             return $response;
 
-        $role = $this->request->getVar('role') ?: 'viewer';
-
         $data = [
             'first_name' => $this->request->getVar('first_name'),
             'last_name'  => $this->request->getVar('last_name'),
             'email'      => $this->request->getVar('email'),
             'password'   => password_hash($this->request->getVar('password'), PASSWORD_BCRYPT),
-            'role'       => $role,
-            'driver_id'  => $role === 'driver' ? ($this->request->getVar('driver_id') ?: null) : null,
+            'role'       => $this->request->getVar('role') ?: 'viewer',
             'added_by'   => $this->requested_by,
             'added_on'   => date('Y-m-d H:i:s'),
         ];
@@ -94,14 +91,11 @@ class Users extends MYTController
             return $response;
         }
 
-        $role = $this->request->getVar('role') ?: 'viewer';
-
         $data = [
             'first_name' => $this->request->getVar('first_name'),
             'last_name'  => $this->request->getVar('last_name'),
             'email'      => $this->request->getVar('email'),
-            'role'       => $role,
-            'driver_id'  => $role === 'driver' ? ($this->request->getVar('driver_id') ?: null) : null,
+            'role'       => $this->request->getVar('role') ?: 'viewer',
             'updated_by' => $this->requested_by,
             'updated_on' => date('Y-m-d H:i:s'),
         ];
@@ -114,7 +108,7 @@ class Users extends MYTController
         $this->db = db_connect();
         $this->db->transBegin();
 
-        if (!$this->userModel->update($user_id, $data)) {
+        if (!$this->userModel->update($condition, $data)) {
             $this->db->transRollback();
             $response = $this->fail('Unable to update user. Please try again.');
         } else {
@@ -156,66 +150,6 @@ class Users extends MYTController
             $this->db->transCommit();
             $response = $this->respond(['response' => 'User deleted successfully.', 'status' => 'success']);
         }
-
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
-    }
-
-    public function get_suggestions()
-    {
-        if (($response = $this->_api_verification('users', 'get_suggestions')) !== true)
-            return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $keyword = $this->request->getVar('keyword') ?: '';
-
-        $database = \Config\Database::connect();
-
-        $users = $database->query("
-            SELECT id, CONCAT(first_name, ' ', last_name, ' — ', email) AS label
-            FROM user
-            WHERE is_deleted = 0
-              AND (first_name LIKE ? OR last_name LIKE ? OR email LIKE ? OR role LIKE ?)
-            LIMIT 10
-        ", ["%$keyword%", "%$keyword%", "%$keyword%", "%$keyword%"])->getResultArray();
-
-        $response = $this->respond([
-            'data'   => ['users' => $users],
-            'status' => 'success'
-        ]);
-
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
-    }
-
-    public function get_drivers_suggestions()
-    {
-        if (($response = $this->_api_verification('users', 'get_drivers_suggestions')) !== true)
-            return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $keyword = $this->request->getVar('keyword') ?: '';
-
-        $database = \Config\Database::connect();
-
-        // Assuming your table name is 'driver' and contains columns 'id', 'first_name', 'last_name'
-        $drivers = $database->query("
-            SELECT id, first_name, last_name
-            FROM driver
-            WHERE first_name LIKE ? OR last_name LIKE ?
-            LIMIT 10
-        ", ["%$keyword%", "%$keyword%"])->getResultArray();
-
-        $response = $this->respond([
-            'data'   => ['drivers' => $drivers],
-            'status' => 'success'
-        ]);
 
         $this->webappResponseModel->record_response($this->webapp_log_id, $response);
         return $response;

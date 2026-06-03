@@ -22,8 +22,6 @@ class Login extends MYTController
      */
     public function index()
     {
-        // var_dump($this->request->getVar('api_key'));
-        // die();
         $this->requested_by = 0;
         if (($response = $this->_api_verification('login', 'index')) !== true) {
             return $response;

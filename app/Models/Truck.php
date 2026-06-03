@@ -1,5 +1,5 @@
 <?php
-
+//testt//
 namespace App\Models;
 
 class Truck extends MYTModel
@@ -9,11 +9,8 @@ class Truck extends MYTModel
     protected $allowedFields    = [
         'unit_code',
         'plate_number',
-        'truck_type',
-        'or_expiry',   
         'color',
         'capacity',
-        'or_expiry',
         'km_per_liter',
         'status',
         'remarks',
@@ -23,6 +20,7 @@ class Truck extends MYTModel
         'updated_on',
         'is_deleted'
     ];
+
     public function __construct()
     {
         parent::__construct();    
@@ -86,4 +84,3 @@ EOT;
         return $query ? $query->getResultArray() : false;
     }
 }
-

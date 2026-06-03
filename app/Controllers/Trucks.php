@@ -5,7 +5,6 @@ namespace App\Controllers;
 class Trucks extends MYTController
 {
     protected $truckModel;
-    protected $truckAttachmentModel;
     protected $webappResponseModel;
 
     public function __construct()
@@ -89,69 +88,27 @@ class Trucks extends MYTController
             return $response;
 
         $data = [
-            'unit_code'    => $this->request->getPost('unit_code'),
-            'plate_number' => $this->request->getPost('plate_number'),
-            'truck_type'   => $this->request->getPost('truck_type')   ?: null,
-            'or_expiry'    => $this->request->getPost('or_expiry')    ?: null,
-            'color'        => $this->request->getPost('color')        ?: null,
-            'capacity'     => $this->request->getPost('capacity')     ?: null,
-            'km_per_liter' => $this->request->getPost('km_per_liter') ?: null,
-            'status'       => $this->request->getPost('status')       ?: 'active',
-            'remarks'      => $this->request->getPost('remarks')      ?: null,
-            'updated_by'   => $this->requested_by,
-            'updated_on'   => date('Y-m-d H:i:s'),
+            'unit_code'    => $this->request->getVar('unit_code'),
+            'plate_number' => $this->request->getVar('plate_number'),
+            'color'        => $this->request->getVar('color')        ?: null,
+            'capacity'     => $this->request->getVar('capacity')     ?: null,
+            'km_per_liter' => $this->request->getVar('km_per_liter') ?: null,
+            'status'       => $this->request->getVar('status')       ?: 'active',
+            'remarks'      => $this->request->getVar('remarks')      ?: null,
+            'added_by'     => $this->requested_by,
+            'added_on'     => date('Y-m-d H:i:s'),
         ];
 
         $this->db = db_connect();
         $this->db->transBegin();
 
-        if (!$truck_id = $this->truckModel->insert($data)) {
+        if (!$this->truckModel->insert($data)) {
             $this->db->transRollback();
             $response = $this->fail('Unable to add truck. Please try again.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
+        } else {
+            $this->db->transCommit();
+            $response = $this->respond(['response' => 'Truck added successfully.', 'status' => 'success']);
         }
-
-        $files = $this->request->getFiles();
-        if (!empty($files['attachments'])) {
-            $upload_path = FCPATH . 'uploads/trucks/' . $truck_id . '/';
-            if (!is_dir($upload_path)) {
-                mkdir($upload_path, 0755, true);
-            }
-
-            foreach ($files['attachments'] as $file) {
-                if (!$file->isValid() || $file->hasMoved()) continue;
-
-                $new_name = $file->getRandomName();
-                $file->move($upload_path, $new_name);
-
-                $client_name = $file->getClientName();
-                $file_type   = (strpos($client_name, 'cr_') === 0) ? 'CR' : 'OR';
-                $unit_code   = preg_replace('/\s+/', '', $this->request->getPost('unit_code'));
-                $ext         = pathinfo($client_name, PATHINFO_EXTENSION);
-                $display_name = $file_type === 'CR'
-                    ? 'cr_' . $unit_code . '_CR.' . $ext
-                    : $unit_code . '_OR.' . $ext;
-
-                $attachment_data = [
-                    'truck_id'  => $truck_id,
-                    'file_name' => $display_name,
-                    'file_type' => $file_type,
-                    'file_path' => 'uploads/trucks/' . $truck_id . '/' . $new_name,
-                    'added_by'  => $this->requested_by,
-                    'added_on'  => date('Y-m-d H:i:s')
-                ];
-                if (!$this->truckAttachmentModel->insert($attachment_data)) {
-                    $this->db->transRollback();
-                    $response = $this->fail('Truck created but failed to save attachment.');
-                    $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-                    return $response;
-                }
-            }
-        }
-
-        $this->db->transCommit();
-        $response = $this->respond(['response' => 'Truck added successfully.', 'status' => 'success']);
 
         $this->webappResponseModel->record_response($this->webapp_log_id, $response);
         return $response;
@@ -166,7 +123,7 @@ class Trucks extends MYTController
         if (($response = $this->_verify_requester($token)) !== true)
             return $response;
 
-        $truck_id  = $this->request->getPost('truck_id') ?: $this->request->getVar('truck_id');
+        $truck_id  = $this->request->getVar('truck_id');
         $condition = ['id' => $truck_id, 'is_deleted' => 0];
 
         if (!$this->truckModel->select('', $condition, 1)) {
@@ -175,16 +132,14 @@ class Trucks extends MYTController
             return $response;
         }
 
-       $data = [
-            'unit_code'    => $this->request->getPost('unit_code'),
-            'plate_number' => $this->request->getPost('plate_number'),
-            'truck_type'   => $this->request->getPost('truck_type')   ?: null,
-            'or_expiry'    => $this->request->getPost('or_expiry')    ?: null,
-            'color'        => $this->request->getPost('color')        ?: null,
-            'capacity'     => $this->request->getPost('capacity')     ?: null,
-            'km_per_liter' => $this->request->getPost('km_per_liter') ?: null,
-            'status'       => $this->request->getPost('status')       ?: 'active',
-            'remarks'      => $this->request->getPost('remarks')      ?: null,
+        $data = [
+            'unit_code'    => $this->request->getVar('unit_code'),
+            'plate_number' => $this->request->getVar('plate_number'),
+            'color'        => $this->request->getVar('color')        ?: null,
+            'capacity'     => $this->request->getVar('capacity')     ?: null,
+            'km_per_liter' => $this->request->getVar('km_per_liter') ?: null,
+            'status'       => $this->request->getVar('status')       ?: 'active',
+            'remarks'      => $this->request->getVar('remarks')      ?: null,
             'updated_by'   => $this->requested_by,
             'updated_on'   => date('Y-m-d H:i:s'),
         ];
@@ -192,193 +147,56 @@ class Trucks extends MYTController
         $this->db = db_connect();
         $this->db->transBegin();
 
-        $this->truckModel->custom_update($condition, $data);
-
-        if ($this->db->error()['code']) {
+        if (!$this->truckModel->update($condition, $data)) {
             $this->db->transRollback();
-            $response = $this->fail($this->db->error()['message'] ?? 'Unable to update truck. Please try again.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
+            $response = $this->fail('Unable to update truck. Please try again.');
+        } else {
+            $this->db->transCommit();
+            $response = $this->respond(['response' => 'Truck updated successfully.', 'status' => 'success']);
         }
-
-        $files = $this->request->getFiles();
-        if (!empty($files['attachments'])) {
-            $upload_path = FCPATH . 'uploads/trucks/' . $truck_id . '/';
-            if (!is_dir($upload_path)) {
-                mkdir($upload_path, 0755, true);
-            }
-
-            foreach ($files['attachments'] as $file) {
-                if (!$file->isValid() || $file->hasMoved()) continue;
-
-                $new_name = $file->getRandomName();
-                $file->move($upload_path, $new_name);
-
-               $client_name = $file->getClientName();
-                $file_type   = (strpos($client_name, 'cr_') === 0) ? 'CR' : 'OR';
-                $unit_code   = preg_replace('/\s+/', '', $this->request->getPost('unit_code'));
-                $ext         = pathinfo($client_name, PATHINFO_EXTENSION);
-                $display_name = $file_type === 'CR'
-                    ? 'cr_' . $unit_code . '_CR.' . $ext
-                    : $unit_code . '_OR.' . $ext;
-
-                $attachment_data = [
-                    'truck_id'  => $truck_id,
-                    'file_name' => $display_name,
-                    'file_type' => $file_type,
-                    'file_path' => 'uploads/trucks/' . $truck_id . '/' . $new_name,
-                    'added_by'  => $this->requested_by,
-                    'added_on'  => date('Y-m-d H:i:s')
-                ];
-                if (!$this->truckAttachmentModel->insert($attachment_data)) {
-                    $this->db->transRollback();
-                    $response = $this->fail('Truck updated but failed to save attachment.');
-                    $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-                    return $response;
-                }
-            }
-        }
-
-        $this->db->transCommit();
-        $response = $this->respond(['response' => 'Truck updated successfully.', 'status' => 'success']);
 
         $this->webappResponseModel->record_response($this->webapp_log_id, $response);
         return $response;
     }
 
-    public function download_attachment()
+    public function delete($id = null)
     {
-        $file_path = $this->request->getVar('file_path');
-        $file_name = $this->request->getVar('file_name');
+        if (($response = $this->_api_verification('trucks', 'delete')) !== true)
+            return $response;
 
-        $full_path = FCPATH . $file_path;
+        $token = $this->request->getVar('token');
+        if (($response = $this->_verify_requester($token)) !== true)
+            return $response;
 
-        if (!file_exists($full_path)) {
-            return $this->failNotFound('File not found.');
+        $truck_id  = $this->request->getVar('truck_id');
+        $condition = ['id' => $truck_id, 'is_deleted' => 0];
+
+        $data = [
+            'is_deleted' => 1,
+            'updated_by' => $this->requested_by,
+            'updated_on' => date('Y-m-d H:i:s'),
+        ];
+
+        $this->db = db_connect();
+        $this->db->transBegin();
+
+        if (!$this->truckModel->select('', $condition, 1)) {
+            $response = $this->failNotFound('Truck not found.');
+        } elseif (!$this->truckModel->update($condition, $data)) {
+            $this->db->transRollback();
+            $response = $this->fail('Unable to delete truck. Please try again.');
+        } else {
+            $this->db->transCommit();
+            $response = $this->respond(['response' => 'Truck deleted successfully.', 'status' => 'success']);
         }
 
-        $mime = mime_content_type($full_path);
-
-        return $this->response
-            ->setHeader('Content-Type', $mime)
-            ->setHeader('Content-Disposition', 'attachment; filename="' . $file_name . '"')
-            ->setHeader('Content-Length', filesize($full_path))
-            ->setBody(file_get_contents($full_path));
+        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
+        return $response;
     }
 
-    public function get_attachments()
-{
-    if (($response = $this->_api_verification('trucks', 'get_attachments')) !== true)
-        return $response;
-
-    $token = $this->request->getVar('token');
-    if (($response = $this->_verify_requester($token)) !== true)
-        return $response;
-
-    $truck_id = $this->request->getVar('truck_id');
-
-    $attachments = $this->truckAttachmentModel->get_by_truck_id($truck_id);
-
-    if (!$attachments) {
-        $response = $this->respond(['data' => [], 'status' => 'success']);
-    } else {
-        $response = $this->respond(['data' => $attachments, 'status' => 'success']);
-    }
-
-    $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-    return $response;
-}
-public function delete_attachment()
-{
-    if (($response = $this->_api_verification('trucks', 'delete_attachment')) !== true)
-        return $response;
-
-    $token = $this->request->getVar('token');
-    if (($response = $this->_verify_requester($token)) !== true)
-        return $response;
-
-    $attachment_id = $this->request->getVar('attachment_id');
-    $condition     = ['id' => $attachment_id, 'is_deleted' => 0];
-    $data          = ['is_deleted' => 1, 'updated_by' => $this->requested_by, 'updated_on' => date('Y-m-d H:i:s')];
-
-    $this->db = db_connect();
-    $this->truckAttachmentModel->custom_update($condition, $data);
-
-    if ($this->db->error()['code']) {
-        $response = $this->fail('Failed to remove attachment.');
-    } else {
-        $response = $this->respond(['response' => 'Attachment removed.', 'status' => 'success']);
-    }
-
-    $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-    return $response;
-}
-
-public function update_status()
-{
-    if (($response = $this->_api_verification('trucks', 'update_status')) !== true)
-        return $response;
-
-    $token = $this->request->getVar('token');
-    if (($response = $this->_verify_requester($token)) !== true)
-        return $response;
-
-    $truck_id = $this->request->getPost('truck_id');
-    $status   = $this->request->getPost('status');
-
-    $condition = ['id' => $truck_id, 'is_deleted' => 0];
-    $data      = [
-        'status'     => $status,
-        'updated_by' => $this->requested_by,
-        'updated_on' => date('Y-m-d H:i:s'),
-    ];
-
-    $this->db = db_connect();
-    $this->truckModel->custom_update($condition, $data);
-
-    if ($this->db->error()['code']) {
-        $response = $this->fail('Failed to update truck status.');
-    } else {
-        $response = $this->respond(['response' => 'Truck status updated.', 'status' => 'success']);
-    }
-
-    $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-    return $response;
-}
-
-public function get_suggestions()
-{
-    if (($response = $this->_api_verification('trucks', 'get_suggestions')) !== true)
-        return $response;
-
-    $token = $this->request->getVar('token');
-    if (($response = $this->_verify_requester($token)) !== true)
-        return $response;
-
-    $keyword = $this->request->getVar('keyword') ?: '';
-
-    $database = \Config\Database::connect();
-
-    $trucks = $database->query("
-        SELECT id, unit_code AS label, 'unit_code' AS type
-        FROM truck
-        WHERE is_deleted = 0
-          AND (unit_code LIKE ? OR plate_number LIKE ? OR truck_type LIKE ?)
-        LIMIT 10
-    ", ["%$keyword%", "%$keyword%", "%$keyword%"])->getResultArray();
-
-    $response = $this->respond([
-        'data'   => ['trucks' => $trucks],
-        'status' => 'success'
-    ]);
-
-    $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-    return $response;
-}
     protected function _load_essentials()
     {
-        $this->truckModel           = model('App\Models\Truck');
-        $this->truckAttachmentModel = model('App\Models\Truck_attachment');
-        $this->webappResponseModel  = model('App\Models\Webapp_response');
+        $this->truckModel          = model('App\Models\Truck');
+        $this->webappResponseModel = model('App\Models\Webapp_response');
     }
 }
