@@ -11,5 +11,16 @@
  * loaded early on, and may also contain additional functions
  * that you'd like to use throughout your entire application
  *
- * @see: https://codeigniter.com/user_guide/extending/common.html
+ * @see: https://codeigniter4.github.io/CodeIgniter4/
  */
+
+/***
+ * Variable Dumping
+ */
+function dump($value = null)
+{
+    echo '<pre>';
+    var_dump($value);
+    echo '</pre>';
+    die();
+}
