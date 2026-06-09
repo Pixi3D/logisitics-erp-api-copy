@@ -1,10 +1,9 @@
 <?php
 
 namespace App\Models;
+use App\Core\MYT_Model;
 
-use App\Models\MYTModel;
-
-class Helper_attachment extends MYTModel
+class Helper_attachment extends MYT_Model
 {
     protected $primaryKey       = 'id';
     protected $useAutoIncrement = true;
@@ -12,6 +11,8 @@ class Helper_attachment extends MYTModel
         'helper_id',
         'file_name',
         'file_path',
+        'file_url',
+        'mime',
         'added_by',
         'added_on',
         'updated_by',
@@ -21,21 +22,7 @@ class Helper_attachment extends MYTModel
 
     public function __construct()
     {
-        parent::__construct();
         $this->table = 'helper_attachment';
-    }
-
-    public function get_by_helper_id($helper_id)
-    {
-        $database = \Config\Database::connect();
-        $sql = <<<EOT
-SELECT *
-FROM helper_attachment
-WHERE helper_id = ?
-  AND is_deleted = 0
-ORDER BY added_on DESC
-EOT;
-        $query = $database->query($sql, [$helper_id]);
-        return $query ? $query->getResultArray() : false;
+        parent::__construct();
     }
 }

@@ -1,8 +1,9 @@
 <?php
 
 namespace App\Models;
+use App\Core\MYT_Model;
 
-class Webapp_log extends MYTModel
+class Webapp_log extends MYT_Model
 {
     public $table               = 'webapp_log';
     public $useTimestamps       = false;

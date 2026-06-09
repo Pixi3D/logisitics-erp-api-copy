@@ -1,10 +1,9 @@
 <?php
 
 namespace App\Models;
+use App\Core\MYT_Model;
 
-use App\Models\MYTModel;
-
-class Bank extends MYTModel
+class Bank extends MYT_Model
 {
     protected $primaryKey       = 'id';
     protected $useAutoIncrement = true;
@@ -23,45 +22,28 @@ class Bank extends MYTModel
 
     public function __construct()
     {
-        parent::__construct();
         $this->table = 'bank';
+        parent::__construct();
     }
 
-    public function get_all()
+    public function get_details($bank_id = null, $bank_name = null)
     {
         $database = \Config\Database::connect();
         $sql = <<<EOT
 SELECT *
 FROM bank
 WHERE is_deleted = 0
-ORDER BY bank_name ASC
 EOT;
-        $query = $database->query($sql);
-        return $query ? $query->getResultArray() : false;
-    }
+        $binds = [];
 
-    public function get_details_by_id($bank_id)
-    {
-        $database = \Config\Database::connect();
-        $sql = <<<EOT
-SELECT *
-FROM bank
-WHERE id = ?
-  AND is_deleted = 0
-EOT;
-        $query = $database->query($sql, [$bank_id]);
-        return $query ? $query->getRowArray() : false;
-    }
+        if ($bank_id) {
+            $sql .= " AND id = ?";
+            $binds[] = $bank_id;
+        }
 
-    public function search($filters = [])
-    {
-        $database = \Config\Database::connect();
-        $sql      = "SELECT * FROM bank WHERE is_deleted = 0";
-        $binds    = [];
-
-        if (!empty($filters['bank_name'])) {
-            $sql    .= " AND bank_name LIKE ?";
-            $binds[] = '%' . $filters['bank_name'] . '%';
+        if ($bank_name) {
+            $sql .= " AND bank_name LIKE ?";
+            $binds[] = '%' . $bank_name . '%';
         }
 
         $sql .= " ORDER BY bank_name ASC";

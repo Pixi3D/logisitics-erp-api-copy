@@ -1,5 +1,4 @@
 <?php
-
 namespace Config;
 
 // Create a new instance of our RouteCollection class.
@@ -21,10 +20,6 @@ $routes->setDefaultController('Home');
 $routes->setDefaultMethod('index');
 $routes->setTranslateURIDashes(false);
 $routes->set404Override();
-// The Auto Routing (Legacy) is very dangerous. It is easy to create vulnerable apps
-// where controller filters or CSRF protection are bypassed.
-// If you don't want to define all routes, please use the Auto Routing (Improved).
-// Set `$autoRoutesImproved` to true in `app/Config/Feature.php` and set the following to true.
 $routes->setAutoRoute(false);
 
 /*
@@ -33,16 +28,10 @@ $routes->setAutoRoute(false);
  * --------------------------------------------------------------------
  */
 
-// We get a performance increase by specifying the default
-// route since we don't have to scan directories.
 $routes->get('/', 'Home::index');
 
-// $routes->post('/login', 'Home::index');
-$routes->group('login', static function ($routes) {
-    $routes->post('', 'Login::index');
-});
+$routes->post('login', 'Login::login');
 
-// $routes->post('/logout', 'Home::index');
 $routes->group('logout', static function ($routes) {
     $routes->post('', 'Logout::index');
 });
@@ -79,6 +68,8 @@ function defaultRoutes($routes) {
                 $routes->post('claim', $controller_name . '::claim');
                 $routes->post('change_password', $controller_name . '::change_password');
                 $routes->post('change_status', $controller_name . '::change_status');
+                
+                // Existing Legacy Auto-Routes
                 $routes->get('get_specializations', $controller_name . '::get_specializations');
                 $routes->get('get_cities', $controller_name . '::get_cities');
                 $routes->get('get_hospitals', $controller_name . '::get_hospitals');
@@ -100,32 +91,90 @@ function defaultRoutes($routes) {
     }
 }
 
-// Custom Routes
-// $routes->group('resource_name', function($routes) {
-//     $routes->get('get', 'Controller_names::get');
-//     $routes->post('post', 'Controller_names::post');
-// });
-
-// SMS inbound webhook — called by MAXXtext when a patient sends an SMS
+// SMS inbound webhook
 $routes->group('sms', function ($routes) {
     $routes->post('inbound', 'Sms::inbound');
 });
 
 defaultRoutes($routes);
 
+/*
+ * --------------------------------------------------------------------
+ * Custom Logistics & Finance Routes 
+ * (Endpoints not covered by defaultRoutes)
+ * --------------------------------------------------------------------
+ */
+
+$routes->group('helpers', function($routes) {
+    $routes->get('get_attachments', 'Helpers::get_attachments');
+    $routes->post('delete_attachment', 'Helpers::delete_attachment');
+    $routes->get('get_suggestions', 'Helpers::get_suggestions');
+});
+
+$routes->group('drivers', function($routes) {
+    $routes->get('get_attachments', 'Drivers::get_attachments');
+    $routes->post('delete_attachment', 'Drivers::delete_attachment');
+    $routes->get('get_suggestions', 'Drivers::get_suggestions');
+});
+
+$routes->group('trucks', function($routes) {
+    $routes->get('get_attachments', 'Trucks::get_attachments');
+    $routes->post('delete_attachment', 'Trucks::delete_attachment');
+    $routes->get('get_suggestions', 'Trucks::get_suggestions');
+});
+
+$routes->group('customers', function($routes) {
+    $routes->get('get_attachments', 'Customers::get_attachments');
+    $routes->post('delete_attachment', 'Customers::delete_attachment');
+    $routes->get('get_suggestions', 'Customers::get_suggestions');
+});
+
+$routes->group('contracts', function($routes) {
+    $routes->get('trip_summary', 'Contracts::trip_summary');
+    $routes->get('get_suggestions', 'Contracts::get_suggestions');
+    $routes->get('get_authorized_signatory', 'Contracts::get_authorized_signatory');
+});
+
+$routes->group('contract_billings', function($routes) {
+    $routes->get('preview', 'Contract_billings::preview');
+    $routes->get('get_contracts_with_unbilled', 'Contract_billings::get_contracts_with_unbilled');
+    $routes->get('get_suggestions', 'Contract_billings::get_suggestions');
+    $routes->post('create_batch', 'Contract_billings::create_batch');
+});
+
+$routes->group('contract_billing_payments', function($routes) {
+    $routes->get('get_attachments', 'Contract_billing_payments::get_attachments');
+    $routes->post('delete_attachment', 'Contract_billing_payments::delete_attachment');
+});
+
+$routes->group('trips', function($routes) {
+    $routes->get('get_contract_trip_info', 'Trips::get_contract_trip_info');
+    $routes->get('get_available_assets', 'Trips::get_available_assets');
+    $routes->get('compute_billing', 'Trips::compute_billing');
+    $routes->get('get_suggestions', 'Trips::get_suggestions');
+    $routes->get('get_attachments', 'Trips::get_attachments');
+    $routes->post('delete_attachment', 'Trips::delete_attachment');
+    $routes->post('start', 'Trips::start');
+    $routes->post('complete', 'Trips::complete');
+});
+
+$routes->group('cashdeposits', function($routes) {
+    $routes->get('get_undeposited', 'CashDeposits::get_undeposited');
+    $routes->get('get_attachments', 'CashDeposits::get_attachments');
+    $routes->post('delete_attachment', 'CashDeposits::delete_attachment');
+});
+
+$routes->group('users', function($routes) {
+    $routes->get('get_suggestions', 'Users::get_suggestions');
+    $routes->get('get_drivers_suggestions', 'Users::get_drivers_suggestions');
+});
+
+$routes->post('test', 'Test::index');
 
 /*
  * --------------------------------------------------------------------
  * Additional Routing
  * --------------------------------------------------------------------
- *
- * There will often be times that you need additional routing and you
- * need it to be able to override any defaults in this file. Environment
- * based routes is one such time. require() additional route files here
- * to make that happen.
- *
- * You will have access to the $routes object within that file without
- * needing to reload it.
  */
 if (is_file(APPPATH . 'Config/' . ENVIRONMENT . '/Routes.php')) {
     require APPPATH . 'Config/' . ENVIRONMENT . '/Routes.php';

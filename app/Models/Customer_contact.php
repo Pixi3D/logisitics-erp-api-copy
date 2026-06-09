@@ -1,8 +1,9 @@
 <?php
-namespace App\Models;
-use App\Models\MYTModel;
 
-class Customer_contact extends MYTModel
+namespace App\Models;
+use App\Core\MYT_Model;
+
+class Customer_contact extends MYT_Model
 {
     protected $primaryKey       = 'id';
     protected $useAutoIncrement = true;
@@ -14,19 +15,7 @@ class Customer_contact extends MYTModel
 
     public function __construct()
     {
-        parent::__construct();
         $this->table = 'customer_contact';
-    }
-
-    public function get_by_customer($customer_id)
-    {
-        $db = \Config\Database::connect();
-        $query = $db->query(
-            "SELECT * FROM customer_contact
-             WHERE customer_id = ? AND is_deleted = 0
-             ORDER BY id ASC",
-            [$customer_id]
-        );
-        return $query ? $query->getResultArray() : [];
+        parent::__construct();
     }
 }

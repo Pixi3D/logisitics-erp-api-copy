@@ -1,8 +1,9 @@
 <?php
 
 namespace App\Models;
+use App\Core\MYT_Model;
 
-class Truck extends MYTModel
+class Truck extends MYT_Model
 {
     protected $primaryKey       = 'id';
     protected $useAutoIncrement = true;
@@ -13,7 +14,6 @@ class Truck extends MYTModel
         'or_expiry',   
         'color',
         'capacity',
-        'or_expiry',
         'km_per_liter',
         'status',
         'remarks',
@@ -23,39 +23,17 @@ class Truck extends MYTModel
         'updated_on',
         'is_deleted'
     ];
+
     public function __construct()
     {
-        parent::__construct();    
         $this->table = 'truck';
+        parent::__construct();    
     }
 
-    public function get_all()
-    {
-        $database = \Config\Database::connect();
-        $sql = <<<EOT
-SELECT *
-FROM truck
-WHERE truck.is_deleted = 0
-ORDER BY truck.unit_code ASC
-EOT;
-        $query = $database->query($sql);
-        return $query ? $query->getResultArray() : false;
-    }
-
-    public function get_details_by_id($truck_id)
-    {
-        $database = \Config\Database::connect();
-        $sql = <<<EOT
-SELECT *
-FROM truck
-WHERE truck.id = ?
-  AND truck.is_deleted = 0
-EOT;
-        $query = $database->query($sql, [$truck_id]);
-        return $query ? $query->getRowArray() : false;
-    }
-
-    public function search($unit_code = null, $plate_number = null, $status = null)
+    /**
+     * Get truck details, handle optional filters for search
+     */
+    public function get_details($truck_id = null, $unit_code = null, $plate_number = null, $status = null)
     {
         $database = \Config\Database::connect();
         $sql = <<<EOT
@@ -64,6 +42,11 @@ FROM truck
 WHERE truck.is_deleted = 0
 EOT;
         $binds = [];
+
+        if ($truck_id) {
+            $sql    .= " AND truck.id = ?";
+            $binds[] = $truck_id;
+        }
 
         if ($unit_code) {
             $sql    .= " AND truck.unit_code LIKE ?";
@@ -85,5 +68,22 @@ EOT;
         $query = $database->query($sql, $binds);
         return $query ? $query->getResultArray() : false;
     }
-}
 
+    /**
+     * Get suggestions for typeahead/search
+     */
+    public function get_suggestions($keyword = '')
+    {
+        $database = \Config\Database::connect();
+        $sql = <<<EOT
+SELECT id, unit_code AS label, 'unit_code' AS type
+FROM truck
+WHERE is_deleted = 0
+  AND (unit_code LIKE ? OR plate_number LIKE ? OR truck_type LIKE ?)
+LIMIT 10
+EOT;
+        $binds = ["%$keyword%", "%$keyword%", "%$keyword%"];
+        $query = $database->query($sql, $binds);
+        return $query ? $query->getResultArray() : false;
+    }
+}

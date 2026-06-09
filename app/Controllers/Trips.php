@@ -2,417 +2,247 @@
 
 namespace App\Controllers;
 
-class Trips extends MYTController
-{
-    protected $tripModel;
-    protected $tripDriverModel;
-    protected $tripHelperModel;
-    protected $contractModel;
-    protected $contractRouteModel;
-    protected $truckModel;
-    protected $driverModel;
-    protected $helperModel;
-    protected $webappResponseModel;
+use App\Core\MYT_Controller;
+use App\Models\Trip;
+use App\Models\Trip_driver;
+use App\Models\Trip_helper;
+use App\Models\Trip_attachment;
+use App\Models\Contract;
+use App\Models\Contract_route;
+use App\Models\Truck;
+use App\Models\Driver;
+use App\Models\Helper;
 
-    public function __construct()
+class Trips extends MYT_Controller
+{
+    protected $trip;
+    protected $trip_driver;
+    protected $trip_helper;
+    protected $trip_attachment;
+    protected $contract;
+    protected $contract_route;
+    protected $truck;
+    protected $driver;
+    protected $helper;
+
+    // Temporary properties to pass calculated data back to the response
+    private $is_excess = 0;
+    private $excess_charge = 0.00;
+    private $fuel_additional_charge = 0.00;
+
+    public function initController($request, $response, $logger)
     {
-        $this->api_key      = $_SERVER['HTTP_API_KEY']  ?? '';
-        $this->user_key     = $_SERVER['HTTP_USER_KEY'] ?? '';
-        $this->requested_by = $this->user_key;
+        $this->public_page = true;
+        parent::initController($request, $response, $logger);
+        helper(['filesystem', 'text']);
         $this->_load_essentials();
     }
 
-    public function index()
+    protected function _load_essentials()
     {
-        if (($response = $this->_api_verification('trips', 'index')) !== true)
-            return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        if (!$trips = $this->tripModel->get_all()) {
-            $response = $this->failNotFound('No trips found.');
-        } else {
-            $response = $this->respond(['data' => $trips, 'status' => 'success']);
-        }
-
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+        $this->trip            = new Trip();
+        $this->trip_driver     = new Trip_driver();
+        $this->trip_helper     = new Trip_helper();
+        $this->trip_attachment = new Trip_attachment();
+        $this->contract        = new Contract();
+        $this->contract_route  = new Contract_route();
+        $this->truck           = new Truck();
+        $this->driver          = new Driver();
+        $this->helper          = new Helper();
+        $this->db              = \Config\Database::connect();
     }
 
-    public function search()
+    public function get()
     {
-        if (($response = $this->_api_verification('trips', 'search')) !== true)
-            return $response;
+        if (($response = $this->_api_validation()) !== true) return $response;
 
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
+        $trip_id = $this->payload['trip_id'] ?? null;
         $filters = [
-            'customer_id' => $this->request->getVar('customer_id') ?: null,
-            'contract_id' => $this->request->getVar('contract_id') ?: null,
-            'truck_id'    => $this->request->getVar('truck_id')    ?: null,
-            'driver_id'   => $this->request->getVar('driver_id')   ?: null,
-            'helper_id'   => $this->request->getVar('helper_id')   ?: null,
-            'date_from'   => $this->request->getVar('date_from')   ?: null,
-            'date_to'     => $this->request->getVar('date_to')     ?: null,
+            'customer_id' => $this->payload['customer_id'] ?? null,
+            'contract_id' => $this->payload['contract_id'] ?? null,
+            'truck_id'    => $this->payload['truck_id']    ?? null,
+            'driver_id'   => $this->payload['driver_id']   ?? null,
+            'helper_id'   => $this->payload['helper_id']   ?? null,
+            'route_id'    => $this->payload['route_id']    ?? null,
+            'date_from'   => $this->payload['date_from']   ?? null,
+            'date_to'     => $this->payload['date_to']     ?? null,
         ];
 
-        if (!$trips = $this->tripModel->search($filters)) {
-            $response = $this->failNotFound('No trips found.');
-        } else {
-            $response = $this->respond(['data' => $trips, 'status' => 'success']);
+        $trips = $this->trip->get_details($trip_id, $filters) ?: [];
+
+        if ($trip_id && !empty($trips)) {
+            $trips[0]['driver'] = $this->trip_driver->get_by_trip_id($trip_id)[0] ?? null;
+            $trips[0]['helper'] = $this->trip_helper->get_by_trip_id($trip_id)[0] ?? null;
         }
 
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+        $response_status = empty($trips) ? FAIL_NOT_FOUND : SUCCESS;
+        $response        = empty($trips) ? ['No trips found.'] : ['data' => $trip_id ? $trips[0] : $trips];
+
+        return $this->_create_response($response_status, $response);
     }
 
-    public function details()
-    {
-        if (($response = $this->_api_verification('trips', 'details')) !== true)
-            return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $trip_id = $this->request->getVar('trip_id');
-
-        if (!$trip = $this->tripModel->get_details_by_id($trip_id)) {
-            $response = $this->failNotFound('Trip not found.');
-        } else {
-            $trip['driver'] = $this->tripDriverModel->get_by_trip_id($trip_id)[0] ?? null;
-            $trip['helper'] = $this->tripHelperModel->get_by_trip_id($trip_id)[0] ?? null;
-            $response = $this->respond(['data' => $trip, 'status' => 'success']);
-        }
-
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
-    }
-
-    /**
-     * Get contract info needed for the log trip form:
-     * - agreed fuel price
-     * - trips used this month
-     * - included trips
-     * Expects: contract_id, trip_date (Y-m-d)
-     */
     public function get_contract_trip_info()
     {
-        if (($response = $this->_api_verification('trips', 'get_contract_trip_info')) !== true)
-            return $response;
+        if (($response = $this->_api_validation()) !== true) return $response;
 
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
+        $contract_id = $this->payload['contract_id'];
+        $trip_date   = $this->payload['trip_date'] ?? date('Y-m-d');
 
-        $contract_id = $this->request->getVar('contract_id');
-        $trip_date   = $this->request->getVar('trip_date') ?: date('Y-m-d');
-
-        if (!$contract = $this->contractModel->get_details_by_id($contract_id)) {
-            $response = $this->failNotFound('Contract not found.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
+        if (!$contract = $this->contract->select('', ['id' => $contract_id, 'is_deleted' => 0], 1)) {
+            return $this->_create_response(FAIL_NOT_FOUND, ['Contract not found.']);
         }
 
         $month_start      = date('Y-m-01', strtotime($trip_date));
         $month_end        = date('Y-m-t',  strtotime($trip_date));
-        $trips_this_month = $this->tripModel->count_trips_by_contract_and_month($contract_id, $month_start, $month_end);
-        $included_trips   = (int) $contract['included_trips'];
-        $next_is_excess   = $trips_this_month >= $included_trips;
+        $trips_this_month = $this->trip->count_trips_by_contract_and_month($contract_id, $month_start, $month_end);
+        $included_trips   = (int) $contract->included_trips;
 
-        $response = $this->respond([
-            'data' => [
-                'contract_id'        => $contract_id,
-                'included_trips'     => $included_trips,
-                'trips_this_month'   => $trips_this_month,
-                'remaining_trips'    => max(0, $included_trips - $trips_this_month),
-                'next_is_excess'     => $next_is_excess,
-                'excess_trip_charge' => $contract['excess_trip_charge'],
-                'fuel_price_per_liter' => $contract['fuel_price_per_liter'],
-                'km_per_liter'         => $contract['km_per_liter'],
-            ],
-            'status' => 'success'
-        ]);
-
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+        return $this->_create_response(SUCCESS, ['data' => [
+            'contract_id'          => $contract_id,
+            'included_trips'       => $included_trips,
+            'trips_this_month'     => $trips_this_month,
+            'remaining_trips'      => max(0, $included_trips - $trips_this_month),
+            'next_is_excess'       => $trips_this_month >= $included_trips,
+            'excess_trip_charge'   => $contract->excess_trip_charge,
+            'fuel_price_per_liter' => $contract->fuel_price_per_liter,
+            'km_per_liter'         => $contract->km_per_liter,
+        ]]);
     }
 
     public function create()
     {
-        if (($response = $this->_api_verification('trips', 'create')) !== true)
-            return $response;
+        if (($response = $this->_api_validation()) !== true) return $response;
 
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $contract_id       = $this->request->getVar('contract_id');
-        $contract_route_id = $this->request->getVar('contract_route_id');
-        $truck_id          = $this->request->getVar('truck_id');
-        $expected_departure_datetime = $this->request->getVar('expected_departure_datetime');
-        $estimated_hours             = (float) ($this->request->getVar('estimated_hours') ?? 8);
-        $expected_arrival_datetime   = date('Y-m-d H:i:s', strtotime($expected_departure_datetime . ' +' . $estimated_hours . ' hours'));
-        $driver_id         = $this->request->getVar('driver_id');
-        $helper_id         = $this->request->getVar('helper_id') ?: null;
-        $actual_fuel_price = (float) ($this->request->getVar('actual_fuel_price') ?? 0);
-
-        if (!$driver_id) {
-            $response = $this->fail('Driver is required.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        if (!$contract = $this->contractModel->get_details_by_id($contract_id)) {
-            $response = $this->failNotFound('Contract not found.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        if (!$route = $this->contractRouteModel->select('', ['id' => $contract_route_id, 'contract_id' => $contract_id, 'is_deleted' => 0], 1)) {
-            $response = $this->fail('Route does not belong to this contract.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        if (!$truck = $this->truckModel->select('', ['id' => $truck_id, 'is_deleted' => 0], 1)) {
-            $response = $this->failNotFound('Truck not found.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        // Conflict check — truck
-        if ($this->tripModel->check_asset_conflict('truck', $truck_id, $expected_departure_datetime, $expected_arrival_datetime) > 0) {
-            $response = $this->fail('Truck is already assigned to an overlapping trip during this time window.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        // Conflict check — driver
-        if ($this->tripModel->check_asset_conflict('driver', $driver_id, $expected_departure_datetime, $expected_arrival_datetime) > 0) {
-            $response = $this->fail('Driver is already assigned to an overlapping trip during this time window.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        // Conflict check — helper (optional)
-        if ($helper_id && $this->tripModel->check_asset_conflict('helper', $helper_id, $expected_departure_datetime, $expected_arrival_datetime) > 0) {
-            $response = $this->fail('Helper is already assigned to an overlapping trip during this time window.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        // Excess trip computation
-        $month_start      = date('Y-m-01', strtotime($expected_departure_datetime));
-        $month_end        = date('Y-m-t',  strtotime($expected_departure_datetime));
-        $trips_this_month = $this->tripModel->count_trips_by_contract_and_month($contract_id, $month_start, $month_end);
-        $included_trips   = (int) $contract['included_trips'];
-        $is_excess        = ($trips_this_month >= $included_trips) ? 1 : 0;
-        $excess_charge    = $is_excess ? (float) $contract['excess_trip_charge'] : 0.00;
-
-        // Fuel additional charge computation
-        $agreed_fuel_price      = (float) $contract['fuel_price_per_liter'];
-        $distance_km            = (float) $route['distance_km'];
-        $km_per_liter           = (float) $contract['km_per_liter'];
-        $fuel_additional_charge = 0.00;
-
-        if ($km_per_liter > 0 && $distance_km > 0 && $actual_fuel_price > $agreed_fuel_price) {
-            $liters_needed          = $distance_km / $km_per_liter;
-            $fuel_additional_charge = round(($actual_fuel_price - $agreed_fuel_price) * $liters_needed, 2);
-        }
-
-        $trip_data = [
-            'contract_id'            => $contract_id,
-            'contract_route_id'      => $contract_route_id,
-            'truck_id'               => $truck_id,
-            'expected_departure_datetime' => $expected_departure_datetime,
-            'expected_arrival_datetime'   => $expected_arrival_datetime,
-            'status'                      => 'scheduled',
-            'is_excess'              => $is_excess,
-            'excess_charge'          => $excess_charge,
-            'actual_fuel_price'      => $actual_fuel_price,
-            'fuel_additional_charge' => $fuel_additional_charge,
-            'remarks'                => $this->request->getVar('remarks') ?: null,
-            'added_by'               => $this->requested_by,
-            'added_on'               => date('Y-m-d H:i:s')
-        ];
-
-        $this->db = db_connect();
         $this->db->transBegin();
 
-        if (!$trip_id = $this->tripModel->insert($trip_data)) {
+        if (!$trip_id = $this->_attempt_create()) {
             $this->db->transRollback();
-            $response = $this->fail('Unable to record trip. Please try again.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        // Insert driver (single)
-        if (!$this->tripDriverModel->insert([
-            'trip_id'   => $trip_id,
-            'driver_id' => $driver_id,
-            'added_by'  => $this->requested_by,
-            'added_on'  => date('Y-m-d H:i:s')
-        ])) {
+            return $this->_create_response(FAIL, [$this->error_message ?? 'Failed to record trip.']);
+        } elseif (($this->request->getFileMultiple('attachments') ? true : false) && !$this->_upload_attachments($trip_id, 'assets/trips/')) {
             $this->db->transRollback();
-            $response = $this->fail('Unable to assign driver to trip. Please try again.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        // Insert helper (optional)
-        if ($helper_id) {
-            if (!$this->tripHelperModel->insert([
-                'trip_id'   => $trip_id,
-                'helper_id' => $helper_id,
-                'added_by'  => $this->requested_by,
-                'added_on'  => date('Y-m-d H:i:s')
-            ])) {
-                $this->db->transRollback();
-                $response = $this->fail('Unable to assign helper to trip. Please try again.');
-                $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-                return $response;
-            }
-        }
-
-        // Set truck to dispatched
-        $this->truckModel->custom_update(
-            ['id' => $truck_id, 'is_deleted' => 0],
-            ['status' => 'dispatched', 'updated_by' => $this->requested_by, 'updated_on' => date('Y-m-d H:i:s')]
-        );
-
-        // Set driver to dispatched
-        $this->driverModel->custom_update(
-            ['id' => $driver_id, 'is_deleted' => 0],
-            ['status' => 'dispatched', 'updated_by' => $this->requested_by, 'updated_on' => date('Y-m-d H:i:s')]
-        );
-
-        // Set helper to dispatched (optional)
-        if ($helper_id) {
-            $this->helperModel->custom_update(
-                ['id' => $helper_id, 'is_deleted' => 0],
-                ['status' => 'dispatched', 'updated_by' => $this->requested_by, 'updated_on' => date('Y-m-d H:i:s')]
-            );
-        }
-
-        $files = $this->request->getFiles();
-        if (!empty($files['attachments'])) {
-            $upload_path = FCPATH . 'uploads/trips/' . $trip_id . '/';
-            if (!is_dir($upload_path)) {
-                mkdir($upload_path, 0755, true);
-            }
-            foreach ($files['attachments'] as $file) {
-                if (!$file->isValid() || $file->hasMoved()) continue;
-                $new_name    = $file->getRandomName();
-                $file->move($upload_path, $new_name);
-                $client_name = $file->getClientName();
-                $ext         = pathinfo($client_name, PATHINFO_EXTENSION);
-                
-                $display_name = 'TRIP_' . (string)$trip_id . '_Receipt.' . $ext;
-                
-                $attachment_data = [
-                    'trip_id'   => $trip_id,
-                    'file_name' => $display_name,
-                    'file_path' => 'uploads/trips/' . $trip_id . '/' . $new_name,
-                    'added_by'  => $this->requested_by,
-                    'added_on'  => date('Y-m-d H:i:s'),
-                ];
-                if (!$this->tripAttachmentModel->insert($attachment_data)) {
-                    $this->db->transRollback();
-                    $response = $this->fail('Trip created but failed to save receipt attachment.');
-                    $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-                    return $response;
-                }
-            }
+            return $this->fail(['response' => 'Failed to upload attachments.', 'status' => 'error']);
         }
 
         $this->db->transCommit();
-        $response = $this->respond([
-            'response'               => 'Trip recorded successfully.',
-            'status'                 => 'success',
-            'is_excess'              => (bool) $is_excess,
-            'excess_charge'          => $excess_charge,
-            'fuel_additional_charge' => $fuel_additional_charge,
+        return $this->_create_response(SUCCESS, [
+            'message'                => 'Trip recorded successfully.',
+            'trip_id'                => $trip_id,
+            'is_excess'              => (bool) $this->is_excess,
+            'excess_charge'          => $this->excess_charge,
+            'fuel_additional_charge' => $this->fuel_additional_charge,
         ]);
-
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
     }
 
-    public function update($id = null)
+    private function _attempt_create()
     {
-        if (($response = $this->_api_verification('trips', 'update')) !== true)
-            return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $trip_id           = $this->request->getVar('trip_id');
-        $driver_id         = $this->request->getVar('driver_id');
-        $helper_id         = $this->request->getVar('helper_id') ?: null;
-        $actual_fuel_price = (float) ($this->request->getVar('actual_fuel_price') ?? 0);
-        $contract_route_id = $this->request->getVar('contract_route_id');
-        $truck_id          = $this->request->getVar('truck_id');
-        $expected_departure_datetime = $this->request->getVar('expected_departure_datetime');
-        $estimated_hours             = (float) ($this->request->getVar('estimated_hours') ?? 8);
+        $contract_id       = $this->payload['contract_id'];
+        $contract_route_id = $this->payload['contract_route_id'];
+        $truck_id          = $this->payload['truck_id'];
+        $driver_id         = $this->payload['driver_id'];
+        $helper_id         = $this->payload['helper_id'] ?? null;
+        
+        $expected_departure_datetime = $this->payload['expected_departure_datetime'];
+        $estimated_hours             = (float) ($this->payload['estimated_hours'] ?? 8);
         $expected_arrival_datetime   = date('Y-m-d H:i:s', strtotime($expected_departure_datetime . ' +' . $estimated_hours . ' hours'));
+        $actual_fuel_price           = (float) ($this->payload['actual_fuel_price'] ?? 0);
 
-        if (!$driver_id) {
-            $response = $this->fail('Driver is required.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
+        if (!$driver_id) { $this->error_message = 'Driver is required.'; return false; }
+        if (!$contract = $this->contract->select('', ['id' => $contract_id, 'is_deleted' => 0], 1)) { $this->error_message = 'Contract not found.'; return false; }
+        if (!$route = $this->contract_route->select('', ['id' => $contract_route_id, 'contract_id' => $contract_id, 'is_deleted' => 0], 1)) { $this->error_message = 'Route invalid.'; return false; }
+        if (!$truck = $this->truck->select('', ['id' => $truck_id, 'is_deleted' => 0], 1)) { $this->error_message = 'Truck not found.'; return false; }
 
-        if (!$trip = $this->tripModel->get_details_by_id($trip_id)) {
-            $response = $this->failNotFound('Trip not found.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
+        if ($this->trip->check_asset_conflict('truck', $truck_id, $expected_departure_datetime, $expected_arrival_datetime) > 0) { $this->error_message = 'Truck is already assigned during this window.'; return false; }
+        if ($this->trip->check_asset_conflict('driver', $driver_id, $expected_departure_datetime, $expected_arrival_datetime) > 0) { $this->error_message = 'Driver is already assigned during this window.'; return false; }
+        if ($helper_id && $this->trip->check_asset_conflict('helper', $helper_id, $expected_departure_datetime, $expected_arrival_datetime) > 0) { $this->error_message = 'Helper is already assigned during this window.'; return false; }
 
-        if (!$route = $this->contractRouteModel->select('', ['id' => $contract_route_id, 'is_deleted' => 0], 1)) {
-            $response = $this->fail('Route not found.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
+        $trips_this_month = $this->trip->count_trips_by_contract_and_month($contract_id, date('Y-m-01', strtotime($expected_departure_datetime)), date('Y-m-t', strtotime($expected_departure_datetime)));
+        $this->is_excess  = ($trips_this_month >= (int) $contract->included_trips) ? 1 : 0;
+        $this->excess_charge = $this->is_excess ? (float) $contract->excess_trip_charge : 0.00;
 
-        if (!$truck = $this->truckModel->select('', ['id' => $truck_id, 'is_deleted' => 0], 1)) {
-            $response = $this->failNotFound('Truck not found.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        if ($this->tripModel->check_asset_conflict('truck', $truck_id, $expected_departure_datetime, $expected_arrival_datetime, $trip_id) > 0) {
-            $response = $this->fail('Truck is already assigned to an overlapping trip during this time window.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        if ($this->tripModel->check_asset_conflict('driver', $driver_id, $expected_departure_datetime, $expected_arrival_datetime, $trip_id) > 0) {
-            $response = $this->fail('Driver is already assigned to an overlapping trip during this time window.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        if ($helper_id && $this->tripModel->check_asset_conflict('helper', $helper_id, $expected_departure_datetime, $expected_arrival_datetime, $trip_id) > 0) {
-            $response = $this->fail('Helper is already assigned to an overlapping trip during this time window.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        // Recompute fuel additional charge
-        $agreed_fuel_price      = (float) $trip['agreed_fuel_price'];
-        $distance_km            = (float) $route['distance_km'];
-        $km_per_liter           = (float) $trip['contract_km_per_liter'];
-        $fuel_additional_charge = 0.00;
+        $agreed_fuel_price = (float) $contract->fuel_price_per_liter;
+        $distance_km       = (float) $route->distance_km;
+        $km_per_liter      = (float) $contract->km_per_liter;
 
         if ($km_per_liter > 0 && $distance_km > 0 && $actual_fuel_price > $agreed_fuel_price) {
-            $liters_needed          = $distance_km / $km_per_liter;
-            $fuel_additional_charge = round(($actual_fuel_price - $agreed_fuel_price) * $liters_needed, 2);
+            $this->fuel_additional_charge = round(($actual_fuel_price - $agreed_fuel_price) * ($distance_km / $km_per_liter), 2);
+        }
+
+        $trip_data = [
+            'contract_id'                 => $contract_id,
+            'contract_route_id'           => $contract_route_id,
+            'truck_id'                    => $truck_id,
+            'expected_departure_datetime' => $expected_departure_datetime,
+            'expected_arrival_datetime'   => $expected_arrival_datetime,
+            'status'                      => 'scheduled',
+            'is_excess'                   => $this->is_excess,
+            'excess_charge'               => $this->excess_charge,
+            'actual_fuel_price'           => $actual_fuel_price,
+            'fuel_additional_charge'      => $this->fuel_additional_charge,
+            'remarks'                     => $this->payload['remarks'] ?? null,
+            'added_by'                    => $this->payload['requester'],
+            'added_on'                    => date('Y-m-d H:i:s')
+        ];
+
+        if (!$trip_id = $this->trip->insert($trip_data)) return false;
+
+        if (!$this->trip_driver->insert(['trip_id' => $trip_id, 'driver_id' => $driver_id, 'added_by' => $this->payload['requester'], 'added_on' => date('Y-m-d H:i:s')])) return false;
+        if ($helper_id && !$this->trip_helper->insert(['trip_id' => $trip_id, 'helper_id' => $helper_id, 'added_by' => $this->payload['requester'], 'added_on' => date('Y-m-d H:i:s')])) return false;
+
+        $this->truck->update(['id' => $truck_id], ['status' => 'dispatched', 'updated_by' => $this->payload['requester'], 'updated_on' => date('Y-m-d H:i:s')]);
+        $this->driver->update(['id' => $driver_id], ['status' => 'dispatched', 'updated_by' => $this->payload['requester'], 'updated_on' => date('Y-m-d H:i:s')]);
+        if ($helper_id) $this->helper->update(['id' => $helper_id], ['status' => 'dispatched', 'updated_by' => $this->payload['requester'], 'updated_on' => date('Y-m-d H:i:s')]);
+
+        return $trip_id;
+    }
+
+    public function update()
+    {
+        if (($response = $this->_api_validation()) !== true) return $response;
+
+        $this->db->transBegin();
+
+        if (!$this->_attempt_update()) {
+            $this->db->transRollback();
+            return $this->_create_response(FAIL, [$this->error_message ?? 'Failed to update trip.']);
+        } elseif (($this->request->getFileMultiple('attachments') ? true : false) && !$this->_upload_attachments($this->payload['trip_id'], 'assets/trips/')) {
+            $this->db->transRollback();
+            return $this->fail(['response' => 'Failed to upload attachments.', 'status' => 'error']);
+        }
+
+        $this->db->transCommit();
+        return $this->_create_response(SUCCESS, [
+            'message'                => 'Trip updated successfully.',
+            'fuel_additional_charge' => $this->fuel_additional_charge,
+        ]);
+    }
+
+    private function _attempt_update()
+    {
+        $trip_id           = $this->payload['trip_id'];
+        $driver_id         = $this->payload['driver_id'];
+        $helper_id         = $this->payload['helper_id'] ?? null;
+        $actual_fuel_price = (float) ($this->payload['actual_fuel_price'] ?? 0);
+        $contract_route_id = $this->payload['contract_route_id'];
+        $truck_id          = $this->payload['truck_id'];
+        $expected_departure_datetime = $this->payload['expected_departure_datetime'];
+        $estimated_hours             = (float) ($this->payload['estimated_hours'] ?? 8);
+        $expected_arrival_datetime   = date('Y-m-d H:i:s', strtotime($expected_departure_datetime . ' +' . $estimated_hours . ' hours'));
+
+        if (!$driver_id) { $this->error_message = 'Driver is required.'; return false; }
+        
+        $trip = $this->trip->get_details($trip_id);
+        if (empty($trip)) { $this->error_message = 'Trip not found.'; return false; }
+        $trip = $trip[0];
+
+        if (!$route = $this->contract_route->select('', ['id' => $contract_route_id, 'is_deleted' => 0], 1)) { $this->error_message = 'Route not found.'; return false; }
+        if (!$truck = $this->truck->select('', ['id' => $truck_id, 'is_deleted' => 0], 1)) { $this->error_message = 'Truck not found.'; return false; }
+
+        if ($this->trip->check_asset_conflict('truck', $truck_id, $expected_departure_datetime, $expected_arrival_datetime, $trip_id) > 0) { $this->error_message = 'Truck conflict.'; return false; }
+        if ($this->trip->check_asset_conflict('driver', $driver_id, $expected_departure_datetime, $expected_arrival_datetime, $trip_id) > 0) { $this->error_message = 'Driver conflict.'; return false; }
+        if ($helper_id && $this->trip->check_asset_conflict('helper', $helper_id, $expected_departure_datetime, $expected_arrival_datetime, $trip_id) > 0) { $this->error_message = 'Helper conflict.'; return false; }
+
+        if ((float)$trip['contract_km_per_liter'] > 0 && (float)$route->distance_km > 0 && $actual_fuel_price > (float)$trip['agreed_fuel_price']) {
+            $this->fuel_additional_charge = round(($actual_fuel_price - (float)$trip['agreed_fuel_price']) * ((float)$route->distance_km / (float)$trip['contract_km_per_liter']), 2);
         }
 
         $data = [
@@ -421,415 +251,215 @@ class Trips extends MYTController
             'expected_departure_datetime' => $expected_departure_datetime,
             'expected_arrival_datetime'   => $expected_arrival_datetime,
             'actual_fuel_price'           => $actual_fuel_price,
-            'fuel_additional_charge'      => $fuel_additional_charge,
-            'remarks'                     => $this->request->getVar('remarks') ?: null,
-            'updated_by'                  => $this->requested_by,
+            'fuel_additional_charge'      => $this->fuel_additional_charge,
+            'remarks'                     => $this->payload['remarks'] ?? null,
+            'updated_by'                  => $this->payload['requester'],
             'updated_on'                  => date('Y-m-d H:i:s')
         ];
 
-        $this->db = db_connect();
+        if (!$this->trip->update(['id' => $trip_id], $data)) return false;
+
+        $this->trip_driver->update(['trip_id' => $trip_id, 'is_deleted' => 0], ['is_deleted' => 1, 'updated_by' => $this->payload['requester'], 'updated_on' => date('Y-m-d H:i:s')]);
+        if (!$this->trip_driver->insert(['trip_id' => $trip_id, 'driver_id' => $driver_id, 'added_by' => $this->payload['requester'], 'added_on' => date('Y-m-d H:i:s')])) return false;
+
+        $this->trip_helper->update(['trip_id' => $trip_id, 'is_deleted' => 0], ['is_deleted' => 1, 'updated_by' => $this->payload['requester'], 'updated_on' => date('Y-m-d H:i:s')]);
+        if ($helper_id && !$this->trip_helper->insert(['trip_id' => $trip_id, 'helper_id' => $helper_id, 'added_by' => $this->payload['requester'], 'added_on' => date('Y-m-d H:i:s')])) return false;
+
+        return true;
+    }
+
+    public function delete()
+    {
+        if (($response = $this->_api_validation()) !== true) return $response;
+
+        $trip_id = $this->payload['trip_id'];
         $this->db->transBegin();
 
-        if (!$this->tripModel->custom_update(['id' => $trip_id, 'is_deleted' => 0], $data)) {
+        if (!$this->trip->select('', ['id' => $trip_id, 'is_deleted' => 0], 1)) {
             $this->db->transRollback();
-            $response = $this->fail('Unable to update trip. Please try again.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
+            return $this->_create_response(FAIL_NOT_FOUND, ['Trip not found.']);
         }
 
-        // Sync driver — soft delete old, insert new
-        $this->tripDriverModel->custom_update(
-            ['trip_id' => $trip_id, 'is_deleted' => 0],
-            ['is_deleted' => 1, 'updated_by' => $this->requested_by, 'updated_on' => date('Y-m-d H:i:s')]
-        );
-        if (!$this->tripDriverModel->insert([
-            'trip_id'   => $trip_id,
-            'driver_id' => $driver_id,
-            'added_by'  => $this->requested_by,
-            'added_on'  => date('Y-m-d H:i:s')
-        ])) {
+        if (!$this->trip->update(['id' => $trip_id], ['is_deleted' => 1, 'updated_by' => $this->payload['requester'], 'updated_on' => date('Y-m-d H:i:s')])) {
             $this->db->transRollback();
-            $response = $this->fail('Unable to assign driver to trip. Please try again.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        // Sync helper
-        $this->tripHelperModel->custom_update(
-            ['trip_id' => $trip_id, 'is_deleted' => 0],
-            ['is_deleted' => 1, 'updated_by' => $this->requested_by, 'updated_on' => date('Y-m-d H:i:s')]
-        );
-        if ($helper_id) {
-            if (!$this->tripHelperModel->insert([
-                'trip_id'   => $trip_id,
-                'helper_id' => $helper_id,
-                'added_by'  => $this->requested_by,
-                'added_on'  => date('Y-m-d H:i:s')
-            ])) {
-                $this->db->transRollback();
-                $response = $this->fail('Unable to assign helper to trip. Please try again.');
-                $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-                return $response;
-            }
-        }
-
-        $files = $this->request->getFiles();
-        if (!empty($files['attachments'])) {
-            $upload_path = FCPATH . 'uploads/trips/' . $trip_id . '/';
-            if (!is_dir($upload_path)) {
-                mkdir($upload_path, 0755, true);
-            }
-            foreach ($files['attachments'] as $file) {
-                if (!$file->isValid() || $file->hasMoved()) continue;
-                $new_name    = $file->getRandomName();
-                $file->move($upload_path, $new_name);
-                $client_name = $file->getClientName();
-                $ext         = pathinfo($client_name, PATHINFO_EXTENSION);
-                $display_name = 'TRIP_' . (string)$trip_id . '_Receipt.' . $ext;
-                
-                $attachment_data = [
-                    'trip_id'   => $trip_id,
-                    'file_name' => $display_name,
-                    'file_path' => 'uploads/trips/' . $trip_id . '/' . $new_name,
-                    'added_by'  => $this->requested_by,
-                    'added_on'  => date('Y-m-d H:i:s'),
-                ];
-                if (!$this->tripAttachmentModel->insert($attachment_data)) {
-                    $this->db->transRollback();
-                    $response = $this->fail('Trip updated but failed to save receipt file.');
-                    $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-                    return $response;
-                }
-            }
+            return $this->_create_response(FAIL, ['Failed to delete trip.']);
         }
 
         $this->db->transCommit();
-        $response = $this->respond([
-            'response'               => 'Trip updated successfully.',
-            'status'                 => 'success',
-            'fuel_additional_charge' => $fuel_additional_charge,
-        ]);
-
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
-    }
-
-    public function delete($id = null)
-    {
-        if (($response = $this->_api_verification('trips', 'delete')) !== true)
-            return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $trip_id   = $this->request->getVar('trip_id');
-        $condition = ['id' => $trip_id, 'is_deleted' => 0];
-
-        $data = [
-            'is_deleted' => 1,
-            'updated_by' => $this->requested_by,
-            'updated_on' => date('Y-m-d H:i:s')
-        ];
-
-        $this->db = db_connect();
-        $this->db->transBegin();
-
-        if (!$this->tripModel->select('', $condition, 1)) {
-            $response = $this->failNotFound('Trip not found.');
-        } elseif (!$this->tripModel->custom_update($condition, $data)) {
-            $this->db->transRollback();
-            $response = $this->fail('Unable to delete trip. Please try again.');
-        } else {
-            $this->db->transCommit();
-            $response = $this->respond(['response' => 'Trip deleted successfully.', 'status' => 'success']);
-        }
-
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
-    }
-
-    public function compute_billing()
-    {
-        if (($response = $this->_api_verification('trips', 'compute_billing')) !== true)
-            return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $contract_id = $this->request->getVar('contract_id');
-        $month       = $this->request->getVar('month');
-
-        $month_start = $month . '-01';
-        $month_end   = date('Y-m-t', strtotime($month_start));
-
-        if (!$contract = $this->contractModel->get_details_by_id($contract_id)) {
-            $response = $this->failNotFound('Contract not found.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        $total_trips    = $this->tripModel->count_trips_by_contract_and_month($contract_id, $month_start, $month_end);
-        $included_trips = (int) $contract['included_trips'];
-        $excess_trips   = max(0, $total_trips - $included_trips);
-        $excess_charge  = $excess_trips * (float) $contract['excess_trip_charge'];
-        $total_amount   = (float) $contract['monthly_rate'] + $excess_charge;
-
-        $response = $this->respond([
-            'data' => [
-                'contract_id'    => $contract_id,
-                'customer_name'  => $contract['customer_name'],
-                'month'          => $month,
-                'monthly_rate'   => $contract['monthly_rate'],
-                'included_trips' => $included_trips,
-                'total_trips'    => $total_trips,
-                'excess_trips'   => $excess_trips,
-                'excess_charge'  => $excess_charge,
-                'total_amount'   => $total_amount
-            ],
-            'status' => 'success'
-        ]);
-
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
-    }
-
-    public function complete()
-    {
-        if (($response = $this->_api_verification('trips', 'complete')) !== true)
-            return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $trip_id = $this->request->getVar('trip_id');
-
-        if (!$trip = $this->tripModel->get_details_by_id($trip_id)) {
-            $response = $this->failNotFound('Trip not found.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        $this->db = db_connect();
-        $this->db->transBegin();
-
-        // Mark trip as completed
-        $this->tripModel->custom_update(
-            ['id' => $trip_id, 'is_deleted' => 0],
-            ['status' => 'completed', 'updated_by' => $this->requested_by, 'updated_on' => date('Y-m-d H:i:s')]
-        );
-
-        if ($this->db->error()['code']) {
-            $this->db->transRollback();
-            $response = $this->fail('Failed to complete trip.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        // Set truck back to active
-        if (!empty($trip['truck_id'])) {
-            $this->truckModel->custom_update(
-                ['id' => $trip['truck_id'], 'is_deleted' => 0],
-                ['status' => 'active', 'updated_by' => $this->requested_by, 'updated_on' => date('Y-m-d H:i:s')]
-            );
-        }
-
-        $driver = $this->tripDriverModel->get_by_trip_id($trip_id);
-        if (!empty($driver[0]['driver_id'])) {
-            $this->driverModel->custom_update(
-                ['id' => $driver[0]['driver_id'], 'is_deleted' => 0],
-                ['status' => 'active', 'updated_by' => $this->requested_by, 'updated_on' => date('Y-m-d H:i:s')]
-            );
-        }
-
-        $helper = $this->tripHelperModel->get_by_trip_id($trip_id);
-        if (!empty($helper[0]['helper_id'])) {
-            $this->helperModel->custom_update(
-                ['id' => $helper[0]['helper_id'], 'is_deleted' => 0],
-                ['status' => 'active', 'updated_by' => $this->requested_by, 'updated_on' => date('Y-m-d H:i:s')]
-            );
-        }
-
-        // Also record actual_arrival_datetime
-        $this->tripModel->custom_update(
-            ['id' => $trip_id, 'is_deleted' => 0],
-            ['actual_arrival_datetime' => date('Y-m-d H:i:s'), 'updated_by' => $this->requested_by, 'updated_on' => date('Y-m-d H:i:s')]
-        );
-
-        $this->db->transCommit();
-        $response = $this->respond(['response' => 'Trip marked as completed.', 'status' => 'success']);
-
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+        return $this->_create_response(SUCCESS, ['message' => 'Trip deleted successfully.']);
     }
 
     public function start()
     {
-        if (($response = $this->_api_verification('trips', 'start')) !== true)
-            return $response;
+        if (($response = $this->_api_validation()) !== true) return $response;
 
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
+        $trip_id = $this->payload['trip_id'];
+        $trip    = $this->trip->get_details($trip_id);
 
-        $trip_id = $this->request->getVar('trip_id');
+        if (empty($trip)) return $this->_create_response(FAIL_NOT_FOUND, ['Trip not found.']);
+        if ($trip[0]['status'] !== 'scheduled') return $this->_create_response(FAIL, ['Only scheduled trips can be started.']);
 
-        if (!$trip = $this->tripModel->get_details_by_id($trip_id)) {
-            $response = $this->failNotFound('Trip not found.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        if ($trip['status'] !== 'scheduled') {
-            $response = $this->fail('Only scheduled trips can be started.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        $this->db = db_connect();
         $this->db->transBegin();
 
-        // Mark trip as in_transit and record actual departure
-        $this->tripModel->custom_update(
-            ['id' => $trip_id, 'is_deleted' => 0],
-            [
-                'status'                   => 'in_transit',
-                'actual_departure_datetime' => date('Y-m-d H:i:s'),
-                'updated_by'               => $this->requested_by,
-                'updated_on'               => date('Y-m-d H:i:s')
-            ]
-        );
+        $this->trip->update(['id' => $trip_id], [
+            'status' => 'in_transit', 
+            'actual_departure_datetime' => date('Y-m-d H:i:s'), 
+            'updated_by' => $this->payload['requester'], 
+            'updated_on' => date('Y-m-d H:i:s')
+        ]);
 
-        if ($this->db->error()['code']) {
-            $this->db->transRollback();
-            $response = $this->fail('Failed to start trip.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
+        if (!empty($trip[0]['truck_id'])) $this->truck->update(['id' => $trip[0]['truck_id']], ['status' => 'dispatched', 'updated_by' => $this->payload['requester'], 'updated_on' => date('Y-m-d H:i:s')]);
+        
+        $driver = $this->trip_driver->get_by_trip_id($trip_id);
+        if (!empty($driver[0]['driver_id'])) $this->driver->update(['id' => $driver[0]['driver_id']], ['status' => 'dispatched', 'updated_by' => $this->payload['requester'], 'updated_on' => date('Y-m-d H:i:s')]);
 
-        // Set truck to dispatched
-        if (!empty($trip['truck_id'])) {
-            $this->truckModel->custom_update(
-                ['id' => $trip['truck_id'], 'is_deleted' => 0],
-                ['status' => 'dispatched', 'updated_by' => $this->requested_by, 'updated_on' => date('Y-m-d H:i:s')]
-            );
-        }
-
-        // Set driver to dispatched
-        $driver = $this->tripDriverModel->get_by_trip_id($trip_id);
-        if (!empty($driver[0]['driver_id'])) {
-            $this->driverModel->custom_update(
-                ['id' => $driver[0]['driver_id'], 'is_deleted' => 0],
-                ['status' => 'dispatched', 'updated_by' => $this->requested_by, 'updated_on' => date('Y-m-d H:i:s')]
-            );
-        }
-
-        // Set helper to dispatched
-        $helper = $this->tripHelperModel->get_by_trip_id($trip_id);
-        if (!empty($helper[0]['helper_id'])) {
-            $this->helperModel->custom_update(
-                ['id' => $helper[0]['helper_id'], 'is_deleted' => 0],
-                ['status' => 'dispatched', 'updated_by' => $this->requested_by, 'updated_on' => date('Y-m-d H:i:s')]
-            );
-        }
+        $helper = $this->trip_helper->get_by_trip_id($trip_id);
+        if (!empty($helper[0]['helper_id'])) $this->helper->update(['id' => $helper[0]['helper_id']], ['status' => 'dispatched', 'updated_by' => $this->payload['requester'], 'updated_on' => date('Y-m-d H:i:s')]);
 
         $this->db->transCommit();
-        $response = $this->respond(['response' => 'Trip started.', 'status' => 'success']);
+        return $this->_create_response(SUCCESS, ['message' => 'Trip started.']);
+    }
 
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+    public function complete()
+    {
+        if (($response = $this->_api_validation()) !== true) return $response;
+
+        $trip_id = $this->payload['trip_id'];
+        $trip    = $this->trip->get_details($trip_id);
+
+        if (empty($trip)) return $this->_create_response(FAIL_NOT_FOUND, ['Trip not found.']);
+
+        $this->db->transBegin();
+
+        $this->trip->update(['id' => $trip_id], [
+            'status' => 'completed', 
+            'actual_arrival_datetime' => date('Y-m-d H:i:s'), 
+            'updated_by' => $this->payload['requester'], 
+            'updated_on' => date('Y-m-d H:i:s')
+        ]);
+
+        if (!empty($trip[0]['truck_id'])) $this->truck->update(['id' => $trip[0]['truck_id']], ['status' => 'active', 'updated_by' => $this->payload['requester'], 'updated_on' => date('Y-m-d H:i:s')]);
+        
+        $driver = $this->trip_driver->get_by_trip_id($trip_id);
+        if (!empty($driver[0]['driver_id'])) $this->driver->update(['id' => $driver[0]['driver_id']], ['status' => 'active', 'updated_by' => $this->payload['requester'], 'updated_on' => date('Y-m-d H:i:s')]);
+
+        $helper = $this->trip_helper->get_by_trip_id($trip_id);
+        if (!empty($helper[0]['helper_id'])) $this->helper->update(['id' => $helper[0]['helper_id']], ['status' => 'active', 'updated_by' => $this->payload['requester'], 'updated_on' => date('Y-m-d H:i:s')]);
+
+        $this->db->transCommit();
+        return $this->_create_response(SUCCESS, ['message' => 'Trip marked as completed.']);
+    }
+
+    public function get_available_assets()
+    {
+        if (($response = $this->_api_validation()) !== true) return $response;
+
+        $departure       = $this->payload['expected_departure_datetime'] ?? null;
+        $estimated_hours = (float) ($this->payload['estimated_hours'] ?? 8);
+        $exclude_trip_id = $this->payload['exclude_trip_id'] ?? null;
+
+        if (!$departure) return $this->_create_response(FAIL, ['expected_departure_datetime is required.']);
+
+        $arrival = date('Y-m-d H:i:s', strtotime($departure . ' +' . $estimated_hours . ' hours'));
+
+        $truck_list  = array_map(fn($t) => array_merge($t, ['is_available' => $this->trip->check_asset_conflict('truck', $t['id'], $departure, $arrival, $exclude_trip_id) === 0]), $this->truck->select('', ['is_deleted' => 0]) ?: []);
+        $driver_list = array_map(fn($d) => array_merge($d, ['is_available' => $this->trip->check_asset_conflict('driver', $d['id'], $departure, $arrival, $exclude_trip_id) === 0]), $this->driver->select('', ['is_deleted' => 0]) ?: []);
+        $helper_list = array_map(fn($h) => array_merge($h, ['is_available' => $this->trip->check_asset_conflict('helper', $h['id'], $departure, $arrival, $exclude_trip_id) === 0]), $this->helper->select('', ['is_deleted' => 0]) ?: []);
+
+        return $this->_create_response(SUCCESS, ['data' => ['trucks' => $truck_list, 'drivers' => $driver_list, 'helpers' => $helper_list]]);
+    }
+
+    public function compute_billing()
+    {
+        if (($response = $this->_api_validation()) !== true) return $response;
+
+        $contract_id = $this->payload['contract_id'];
+        $month       = $this->payload['month'];
+        $month_start = $month . '-01';
+        $month_end   = date('Y-m-t', strtotime($month_start));
+
+        if (!$contract = $this->contract->select('', ['id' => $contract_id, 'is_deleted' => 0], 1)) {
+            return $this->_create_response(FAIL_NOT_FOUND, ['Contract not found.']);
+        }
+
+        $total_trips    = $this->trip->count_trips_by_contract_and_month($contract_id, $month_start, $month_end);
+        $included_trips = (int) $contract->included_trips;
+        $excess_trips   = max(0, $total_trips - $included_trips);
+        $excess_charge  = $excess_trips * (float) $contract->excess_trip_charge;
+
+        return $this->_create_response(SUCCESS, ['data' => [
+            'contract_id'    => $contract_id,
+            'month'          => $month,
+            'monthly_rate'   => $contract->monthly_rate,
+            'included_trips' => $included_trips,
+            'total_trips'    => $total_trips,
+            'excess_trips'   => $excess_trips,
+            'excess_charge'  => $excess_charge,
+            'total_amount'   => (float) $contract->monthly_rate + $excess_charge
+        ]]);
     }
 
     public function get_suggestions()
     {
-        if (($response = $this->_api_verification('trips', 'get_suggestions')) !== true)
-            return $response;
+        if (($response = $this->_api_validation()) !== true) return $response;
 
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
+        $keyword = $this->payload['keyword'] ?? '';
+        if (strlen(trim($keyword)) < 1) return $this->_create_response(SUCCESS, ['data' => []]);
 
-        $keyword = $this->request->getVar('keyword') ?? '';
-
-        if (strlen(trim($keyword)) < 1) {
-            $response = $this->respond(['data' => [], 'status' => 'success']);
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        $results  = $this->tripModel->search_suggestions($keyword);
-        $response = $this->respond(['data' => $results, 'status' => 'success']);
-
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+        return $this->_create_response(SUCCESS, ['data' => $this->trip->search_suggestions($keyword)]);
     }
 
-    public function get_available_assets()
-        {
-            if (($response = $this->_api_verification('trips', 'get_available_assets')) !== true)
-                return $response;
+    public function _upload_attachments($trip_id, $path)
+    {
+        $files     = $this->request->getFileMultiple('attachments');
+        $file_path = $path . $trip_id;
 
-            $token = $this->request->getVar('token');
-            if (($response = $this->_verify_requester($token)) !== true)
-                return $response;
+        if (empty($files)) return false;
 
-            $departure       = $this->request->getVar('expected_departure_datetime');
-            $estimated_hours = (float) ($this->request->getVar('estimated_hours') ?? 8);
-            $exclude_trip_id = $this->request->getVar('exclude_trip_id') ?: null;
-
-            if (!$departure) {
-                $response = $this->fail('expected_departure_datetime is required.');
-                $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-                return $response;
-            }
-
-            $arrival = date('Y-m-d H:i:s', strtotime($departure . ' +' . $estimated_hours . ' hours'));
-
-            $trucks  = $this->truckModel->get_all()  ?: [];
-            $drivers = $this->driverModel->get_all() ?: [];
-            $helpers = $this->helperModel->get_all() ?: [];
-
-            $truck_list = array_map(function($t) use ($departure, $arrival, $exclude_trip_id) {
-                $conflict = $this->tripModel->check_asset_conflict('truck', $t['id'], $departure, $arrival, $exclude_trip_id);
-                return array_merge($t, ['is_available' => $conflict === 0]);
-            }, $trucks);
-
-            $driver_list = array_map(function($d) use ($departure, $arrival, $exclude_trip_id) {
-                $conflict = $this->tripModel->check_asset_conflict('driver', $d['id'], $departure, $arrival, $exclude_trip_id);
-                return array_merge($d, ['is_available' => $conflict === 0]);
-            }, $drivers);
-
-            $helper_list = array_map(function($h) use ($departure, $arrival, $exclude_trip_id) {
-                $conflict = $this->tripModel->check_asset_conflict('helper', $h['id'], $departure, $arrival, $exclude_trip_id);
-                return array_merge($h, ['is_available' => $conflict === 0]);
-            }, $helpers);
-
-            $response = $this->respond([
-                'data'   => [
-                    'trucks'  => $truck_list,
-                    'drivers' => $driver_list,
-                    'helpers' => $helper_list,
-                ],
-                'status' => 'success'
-            ]);
-
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
+        $dir = $file_path . '/';
+        if (!is_dir($dir)) {
+            mkdir($dir, 0755, true);
+            write_file($dir . 'index.html', 'Directory access is forbidden.');
         }
 
-    protected function _load_essentials()
+        foreach ($files as $file) {
+            if (!$file->isValid() || $file->hasMoved()) continue;
+
+            $client_name = $file->getClientName();
+            $ext         = $file->getExtension();
+            $mime_type   = $file->getMimeType();
+            $display_name = 'TRIP_' . $trip_id . '_Receipt.' . $ext;
+
+            if (empty($this->trip_attachment->select('', ['trip_id' => $trip_id, 'file_name' => $display_name, 'is_deleted' => 0]))) {
+                $new_name = $file->getRandomName();
+                $file->move($dir, $new_name);
+
+                $data = [
+                    'trip_id'   => $trip_id,
+                    'file_name' => $display_name,
+                    'file_path' => $file_path . '/' . $new_name,
+                    'file_url'  => base_url($file_path . '/' . $new_name),
+                    'mime'      => $mime_type,
+                    'added_by'  => $this->payload['requester'],
+                    'added_on'  => date('Y-m-d H:i:s'),
+                ];
+                if (!$this->trip_attachment->insert($data)) return false;
+            }
+        }
+        return true;
+    }
+
+    public function get_attachments()
     {
-        $this->tripModel           = model('App\Models\Trip');
-        $this->tripDriverModel     = model('App\Models\Trip_driver');
-        $this->tripHelperModel     = model('App\Models\Trip_helper');
-        $this->tripAttachmentModel = model('App\Models\Trip_attachment');
-        $this->contractModel       = model('App\Models\Contract');
-        $this->contractRouteModel  = model('App\Models\Contract_route');
-        $this->truckModel          = model('App\Models\Truck');
-        $this->driverModel = model('App\Models\Driver');
-        $this->helperModel = model('App\Models\Helper');
-        $this->webappResponseModel = model('App\Models\Webapp_response');
+        if (($response = $this->_api_validation()) !== true) return $response;
+        $attachments = $this->trip_attachment->select('', ['trip_id' => $this->payload['trip_id'], 'is_deleted' => 0]) ?: [];
+        return $this->_create_response(SUCCESS, ['data' => $attachments]);
+    }
+
+    public function delete_attachment()
+    {
+        if (($response = $this->_api_validation()) !== true) return $response;
+        $this->trip_attachment->update(['id' => $this->payload['attachment_id']], ['is_deleted' => 1, 'updated_by' => $this->payload['requester'], 'updated_on' => date('Y-m-d H:i:s')]);
+        return $this->_create_response(SUCCESS, ['message' => 'Attachment deleted successfully.']);
     }
 }

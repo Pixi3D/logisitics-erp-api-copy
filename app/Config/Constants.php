@@ -1,5 +1,5 @@
 <?php
-
+//mine
 /*
  | --------------------------------------------------------------------
  | App Namespace
@@ -24,7 +24,15 @@ defined('APP_NAMESPACE') || define('APP_NAMESPACE', 'App');
  | the vendor folder is in the Root directory, but you can customize that here.
  */
 defined('COMPOSER_PATH') || define('COMPOSER_PATH', ROOTPATH . 'vendor/autoload.php');
+defined('API_KEY') || define('API_KEY', 'logistics-erp-api-key');
 
+
+defined('SUCCESS')           || define('SUCCESS', 200);
+defined('FAIL_UNAUTHORIZED') || define('FAIL_UNAUTHORIZED', 401);
+defined('FAIL')              || define('FAIL', 400);
+defined('FAIL_NOT_FOUND')    || define('FAIL_NOT_FOUND', 404);
+defined('FAIL_SERVER_ERROR') || define('FAIL_SERVER_ERROR', 500);
+defined('ENCRYPTION_KEY')    || define('ENCRYPTION_KEY', 's3cr3tK3y!@#2025');
 /*
  |--------------------------------------------------------------------------
  | Timing Constants
@@ -77,42 +85,3 @@ defined('EXIT_USER_INPUT')     || define('EXIT_USER_INPUT', 7);     // invalid u
 defined('EXIT_DATABASE')       || define('EXIT_DATABASE', 8);       // database error
 defined('EXIT__AUTO_MIN')      || define('EXIT__AUTO_MIN', 9);      // lowest automatically-assigned error code
 defined('EXIT__AUTO_MAX')      || define('EXIT__AUTO_MAX', 125);    // highest automatically-assigned error code
-
-/**
- * @deprecated Use \CodeIgniter\Events\Events::PRIORITY_LOW instead.
- */
-define('EVENT_PRIORITY_LOW', 200);
-
-/**
- * @deprecated Use \CodeIgniter\Events\Events::PRIORITY_NORMAL instead.
- */
-define('EVENT_PRIORITY_NORMAL', 100);
-
-/**
- * @deprecated Use \CodeIgniter\Events\Events::PRIORITY_HIGH instead.
- */
-define('EVENT_PRIORITY_HIGH', 10);
-
-/**
- * CORE CONSTANTS
- */
-defined('API_KEY') || define('API_KEY', 'markp0gi!');
-
- /**
-  * RESPONSE TRAITS
-  */
-defined('SUCCESS') || define('SUCCESS', 200);
-defined('FAIL_UNAUTHORIZED') || define('FAIL_UNAUTHORIZED', 401);
-defined('FAIL') || define('FAIL', 400);
-defined('FAIL_NOT_FOUND') || define('FAIL_NOT_FOUND', 404);
-defined('FAIL_SERVER_ERROR') || define('FAIL_SERVER_ERROR', 500);
-
-/**
- * ENCRYPTION KEY
- */
-defined('ENCRYPTION_KEY') || define('ENCRYPTION_KEY', 's3cr3tK3y!@#2025'); // encryption key
-
-// EMAIL CONFIG
-defined('MYT_EMAIL') || define('MYT_EMAIL', 'waren.auman01@gmail.com'); //testing
-defined('MYT_NAME') || define('MYT_NAME', 'MEDETHIX TEST');
-defined('MYT_PASSWORD') || define('MYT_PASSWORD', 'vvlm fflj blnw mngo');

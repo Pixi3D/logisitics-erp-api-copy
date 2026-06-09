@@ -2,57 +2,52 @@
 
 namespace App\Controllers;
 
-use App\Models\User;
-use App\Models\Webapp_response;
+use App\Core\MYT_Controller;
 
-class Login extends MYTController
+class Login extends MYT_Controller
 {
-    protected $userModel;
-    protected $webappResponseModel;
+    protected $public_page = true;
 
-    public function __construct()
+    public function initController(\CodeIgniter\HTTP\RequestInterface $request, \CodeIgniter\HTTP\ResponseInterface $response, \Psr\Log\LoggerInterface $logger)
     {
-        $this->api_key = $_SERVER['HTTP_API_KEY'] ?? '';
-        $this->userModel = new User();
-        $this->webappResponseModel = new Webapp_response();
-    }
-    
-    /**
-     * login to website
-     */
-    public function index()
-    {
-        // var_dump($this->request->getVar('api_key'));
-        // die();
-        $this->requested_by = 0;
-        if (($response = $this->_api_verification('login', 'index')) !== true) {
-            return $response;
-        }
-
-        return $this->_attempt_login();
+        parent::initController($request, $response, $logger);
+        $this->user = model('App\Models\User');
     }
 
-    protected function _attempt_login()
+    public function login()
     {
-        $email = $this->request->getVar('email');
-        $password = $this->request->getVar('password');
-        //var_dump($email,$password);die;
-        // if user doesn't exist
-        if (!$user = $this->userModel->get_details_by_email($email)) {
-            $response = $this->failUnauthorized('Unregistered user');
-        } elseif (!password_verify($password, $user['password'])) { // if password incorrect
-            $response = $this->failUnauthorized('Incorrect Password');
-        } else {
-            if ($token_details = $this->_register_token($user['id'])) {
-                $user['token'] = $token_details['token'];
-                $user['token_expiry'] = $token_details['token_expiry'];
-            }
-            
-            unset($user['password']);
-            $response = $this->respond($user);
+        $email    = $this->payload['email'] ?? null;
+        $password = $this->payload['password'] ?? null;
+
+        $user = $this->user->select('', ['email' => $email, 'is_deleted' => 0], 1);
+
+        if (empty($user)) {
+            return $this->_create_response(FAIL_UNAUTHORIZED, ['message' => 'Unregistered user']);
         }
-        
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+
+        if (!password_verify($password, $user->password)) {
+            return $this->_create_response(FAIL_UNAUTHORIZED, ['message' => 'Incorrect password']);
+        }
+
+        $token        = $this->_generate_token(40);
+        $token_expiry = date('Y-m-d H:i:s', strtotime('+9 hours'));
+
+        $this->user->update(['id' => $user->id], [
+            'token'        => $token,
+            'token_expiry' => $token_expiry,
+            'updated_by'   => $user->id,
+            'updated_on'   => date('Y-m-d H:i:s'),
+        ]);
+
+        $response = [
+            'id'           => $user->id,
+            'first_name'   => $user->first_name,
+            'last_name'    => $user->last_name,
+            'email'        => $user->email,
+            'role'         => $user->role,
+            'token'        => $token,
+            'token_expiry' => $token_expiry,
+        ];
+        return $this->_create_response(SUCCESS, $response);
     }
 }

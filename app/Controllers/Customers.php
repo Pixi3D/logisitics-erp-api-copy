@@ -2,146 +2,263 @@
 
 namespace App\Controllers;
 
-class Customers extends MYTController
-{
-    protected $customerModel;
-    protected $customerContactModel;
-    protected $customerAttachmentModel; 
-    protected $webappResponseModel;
+use App\Core\MYT_Controller;
+use App\Models\Customer;
+use App\Models\Customer_contact;
+use App\Models\Customer_attachment;
 
-    public function __construct()
+class Customers extends MYT_Controller
+{
+    protected $customer;
+    protected $customer_contact;
+    protected $customer_attachment;
+
+    public function initController($request, $response, $logger)
     {
-        $this->api_key      = $_SERVER['HTTP_API_KEY']  ?? '';
-        $this->user_key     = $_SERVER['HTTP_USER_KEY'] ?? '';
-        $this->requested_by = $this->user_key;
+        $this->public_page = true;
+        parent::initController($request, $response, $logger);
+        helper(['filesystem', 'text']);
         $this->_load_essentials();
     }
 
-    public function index()
+    protected function _load_essentials()
     {
-        if (($response = $this->_api_verification('customers', 'index')) !== true)
-            return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        if (!$customers = $this->customerModel->get_all()) {
-            $response = $this->failNotFound('No customers found.');
-        } else {
-            $response = $this->respond(['data' => $customers, 'status' => 'success']);
-        }
-
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+        $this->customer            = new Customer();
+        $this->customer_contact    = new Customer_contact();
+        $this->customer_attachment = new Customer_attachment();
+        $this->db                  = \Config\Database::connect();
     }
 
-    public function search()
+    /**
+     * Get customers (handles all, search, and details)
+     */
+    public function get()
     {
-        if (($response = $this->_api_verification('customers', 'search')) !== true)
+        if (($response = $this->_api_validation()) !== true) {
             return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $name   = $this->request->getVar('name')   ?: null;
-        $status = $this->request->getVar('status') ?: null;
-
-        if (!$customers = $this->customerModel->search($name, $status)) {
-            $response = $this->failNotFound('No customers found.');
-        } else {
-            $response = $this->respond(['data' => $customers, 'status' => 'success']);
         }
 
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
-    }
+        $customer_id = $this->payload['customer_id'] ?? null;
+        $name        = $this->payload['name']        ?? null;
+        $status      = $this->payload['status']      ?? null;
 
-    public function details()
-    {
-        if (($response = $this->_api_verification('customers', 'details')) !== true)
-            return $response;
+        $customers = $this->customer->get_details($customer_id, $name, $status) ?: [];
 
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $customer_id = $this->request->getVar('customer_id');
-
-        if (!$customer = $this->customerModel->get_details_by_id($customer_id)) {
-            $response = $this->failNotFound('Customer not found.');
-        } else {
-            $customer['contacts'] = $this->customerContactModel->get_by_customer($customer_id);
-            $response = $this->respond(['data' => $customer, 'status' => 'success']);
+        // If fetching specific details, append the contacts
+        if ($customer_id && !empty($customers)) {
+            $contacts = $this->customer_contact->select('', ['customer_id' => $customer_id, 'is_deleted' => 0]) ?: [];
+            $customers[0]['contacts'] = $contacts;
         }
 
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+        if (!$customers) {
+            $response_status = FAIL_NOT_FOUND;
+            $response = ['No customers found.'];
+        } else {
+            $response_status = SUCCESS;
+            $response = ['data' => $customer_id ? $customers[0] : $customers];
+        }
+
+        return $this->_create_response($response_status, $response);
     }
 
+    /**
+     * Create customer
+     */
     public function create()
     {
-        if (($response = $this->_api_verification('customers', 'create')) !== true)
+        if (($response = $this->_api_validation()) !== true) {
             return $response;
+        }
 
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
+        $this->db->transBegin();
 
-        $contacts_json = $this->request->getVar('contacts');
-        $contacts      = json_decode($contacts_json, true) ?? [];
-        $primary       = $contacts[0] ?? [];
+        if (!$customer_id = $this->_attempt_create()) {
+            $this->db->transRollback();
+            $response_status = FAIL;
+            $response = ['Failed to add customer.'];
+        } elseif (!$this->_process_contacts($customer_id)) {
+            $this->db->transRollback();
+            $response_status = FAIL;
+            $response = ['Customer created but failed to save contacts.'];
+        } elseif (($this->request->getFileMultiple('attachments') ? true : false) && !$this->_upload_attachments($customer_id, 'assets/customers/')) {
+            $this->db->transRollback();
+            return $this->fail(['response' => 'Failed to upload attachments.', 'status' => 'error']);
+        } else {
+            $this->db->transCommit();
+            $response_status = SUCCESS;
+            $response = [
+                'customer_id' => $customer_id,
+                'message'     => 'Customer added successfully.'
+            ];
+        }
 
-        $data = [
+        return $this->_create_response($response_status, $response);
+    }
+
+    /**
+     * Attempt create
+     */
+    private function _attempt_create()
+    {
+        $contacts_payload = $this->payload['contacts'] ?? [];
+        $contacts         = is_string($contacts_payload) ? json_decode($contacts_payload, true) : $contacts_payload;
+        $primary          = $contacts[0] ?? [];
+
+        $values = [
             'first_name'     => $primary['first_name']    ?? '',
             'last_name'      => $primary['last_name']     ?? '',
-            'trade_name'     => $this->request->getVar('trade_name')    ?: null,
-            'bir_name'       => $this->request->getVar('bir_name')      ?: null,
-            'business_type'  => $this->request->getVar('business_type')  ?: null, // Added this too
-            
-            // --- BIR Address Fields Fixed ---
-            'bir_address'    => $this->request->getVar('bir_address')   ?: null,
-            'bir_region'     => $this->request->getVar('bir_region')    ?: null,
-            'bir_province'   => $this->request->getVar('bir_province')  ?: null,
-            'bir_city'       => $this->request->getVar('bir_city')      ?: null,
-            'bir_barangay'   => $this->request->getVar('bir_barangay')  ?: null,
-            'bir_street'     => $this->request->getVar('bir_street')    ?: null,
-
-            // --- Trade Address Fields Fixed ---
-            'trade_address'  => $this->request->getVar('trade_address') ?: null,
-            'trade_region'   => $this->request->getVar('trade_region')  ?: null,
-            'trade_province' => $this->request->getVar('trade_province')?: null,
-            'trade_city'     => $this->request->getVar('trade_city')    ?: null,
-            'trade_barangay' => $this->request->getVar('trade_barangay')?: null,
-            'trade_street'   => $this->request->getVar('trade_street')  ?: null,
-
-            'tin'            => $this->request->getVar('tin')           ?: null,
-            'term'           => $this->request->getVar('term')          ?: 0,
-            'credit_limit'   => $this->request->getVar('credit_limit')  ?: 0,
-            'vat_type'       => $this->request->getVar('vat_type')      ?: null,
-            'bir_2307'       => $this->request->getVar('bir_2307')      ?: null,
-            'contact_person' => $primary['role']          ?? null,
-            'contact_number' => $primary['number']        ?? null,
-            'email'          => $this->request->getVar('email')         ?: null,
-            'address'        => $this->request->getVar('address')       ?: null,
-            'added_by'       => $this->requested_by ?: ($_SERVER['HTTP_USER_KEY'] ?? 1),
+            'trade_name'     => $this->payload['trade_name']     ?? null,
+            'bir_name'       => $this->payload['bir_name']       ?? null,
+            'business_type'  => $this->payload['business_type']  ?? null,
+            'bir_address'    => $this->payload['bir_address']    ?? null,
+            'bir_region'     => $this->payload['bir_region']     ?? null,
+            'bir_province'   => $this->payload['bir_province']   ?? null,
+            'bir_city'       => $this->payload['bir_city']       ?? null,
+            'bir_barangay'   => $this->payload['bir_barangay']   ?? null,
+            'bir_street'     => $this->payload['bir_street']     ?? null,
+            'trade_address'  => $this->payload['trade_address']  ?? null,
+            'trade_region'   => $this->payload['trade_region']   ?? null,
+            'trade_province' => $this->payload['trade_province'] ?? null,
+            'trade_city'     => $this->payload['trade_city']     ?? null,
+            'trade_barangay' => $this->payload['trade_barangay'] ?? null,
+            'trade_street'   => $this->payload['trade_street']   ?? null,
+            'tin'            => $this->payload['tin']            ?? null,
+            'term'           => $this->payload['term']           ?? 0,
+            'credit_limit'   => $this->payload['credit_limit']   ?? 0,
+            'credit_balance' => $this->payload['credit_limit']   ?? 0, // Initial balance matches limit based on old logic
+            'vat_type'       => $this->payload['vat_type']       ?? null,
+            'bir_2307'       => $this->payload['bir_2307']       ?? null,
+            'contact_person' => $primary['role']                 ?? null,
+            'contact_number' => $primary['number']               ?? null,
+            'email'          => $this->payload['email']          ?? null,
+            'address'        => $this->payload['address']        ?? null,
+            'added_by'       => $this->payload['requester'],
             'added_on'       => date('Y-m-d H:i:s'),
         ];
 
-        $this->db = db_connect();
-        $this->db->transBegin();
+        if (!$customer_id = $this->customer->insert($values)) {
+            $this->error_message = $this->customer->error();
+            return false;
+        }
 
-        if (!$customer_id = $this->customerModel->insert($data)) {
-            $this->db->transRollback();
-            $response = $this->fail('Unable to add customer. Please try again.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
+        return $customer_id;
+    }
+
+    /**
+     * Update customer
+     */
+    public function update()
+    {
+        if (($response = $this->_api_validation()) !== true) {
             return $response;
         }
 
-        // Save all contacts into customer_contact table
+        $customer_id = $this->payload['customer_id'] ?? $this->payload['id'];
+        $where       = ['id' => $customer_id, 'is_deleted' => 0];
+
+        $this->db->transBegin();
+
+        if (!$customer = $this->customer->select('', $where, 1)) {
+            $response_status = FAIL_NOT_FOUND;
+            $response = ['Customer not found.'];
+        } elseif (!$this->_attempt_update($customer)) {
+            $this->db->transRollback();
+            $response_status = FAIL;
+            $response = ['Failed to update customer.'];
+        } elseif (!$this->_process_contacts($customer_id, true)) {
+            $this->db->transRollback();
+            $response_status = FAIL;
+            $response = ['Customer updated but failed to save contacts.'];
+        } elseif (($this->request->getFileMultiple('attachments') ? true : false) && !$this->_upload_attachments($customer_id, 'assets/customers/')) {
+            $this->db->transRollback();
+            return $this->fail(['response' => 'Failed to upload attachments.', 'status' => 'error']);
+        } else {
+            $this->db->transCommit();
+            $response_status = SUCCESS;
+            $response = [
+                'customer_id' => $customer_id,
+                'message'     => 'Customer updated successfully.'
+            ];
+        }
+
+        return $this->_create_response($response_status, $response);
+    }
+
+    /**
+     * Attempt update
+     */
+    protected function _attempt_update($customer)
+    {
+        $contacts_payload = $this->payload['contacts'] ?? [];
+        $contacts         = is_string($contacts_payload) ? json_decode($contacts_payload, true) : $contacts_payload;
+        $primary          = $contacts[0] ?? [];
+
+        $values = [
+            'first_name'     => $primary['first_name']    ?? '',
+            'last_name'      => $primary['last_name']     ?? '',
+            'trade_name'     => $this->payload['trade_name']     ?? null,
+            'bir_name'       => $this->payload['bir_name']       ?? null,
+            'business_type'  => $this->payload['business_type']  ?? null,
+            'bir_address'    => $this->payload['bir_address']    ?? null,
+            'bir_region'     => $this->payload['bir_region']     ?? null,
+            'bir_province'   => $this->payload['bir_province']   ?? null,
+            'bir_city'       => $this->payload['bir_city']       ?? null,
+            'bir_barangay'   => $this->payload['bir_barangay']   ?? null,
+            'bir_street'     => $this->payload['bir_street']     ?? null,
+            'trade_address'  => $this->payload['trade_address']  ?? null,
+            'trade_region'   => $this->payload['trade_region']   ?? null,
+            'trade_province' => $this->payload['trade_province'] ?? null,
+            'trade_city'     => $this->payload['trade_city']     ?? null,
+            'trade_barangay' => $this->payload['trade_barangay'] ?? null,
+            'trade_street'   => $this->payload['trade_street']   ?? null,
+            'tin'            => $this->payload['tin']            ?? null,
+            'term'           => $this->payload['term']           ?? 0,
+            'credit_limit'   => $this->payload['credit_limit']   ?? 0,
+            'vat_type'       => $this->payload['vat_type']       ?? null,
+            'bir_2307'       => $this->payload['bir_2307']       ?? null,
+            'contact_person' => $primary['role']                 ?? null,
+            'contact_number' => $primary['number']               ?? null,
+            'email'          => $this->payload['email']          ?? null,
+            'address'        => $this->payload['address']        ?? null,
+            'updated_by'     => $this->payload['requester'],
+            'updated_on'     => date('Y-m-d H:i:s'),
+        ];
+
+        $where = ['id' => $customer->id];
+
+        if (!$this->customer->update($where, $values)) {
+            $this->error_message = $this->customer->error();
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Process Contacts (Handles both Create and Update loops)
+     */
+    private function _process_contacts($customer_id, $is_update = false)
+    {
+        $contacts_payload = $this->payload['contacts'] ?? [];
+        $contacts         = is_string($contacts_payload) ? json_decode($contacts_payload, true) : $contacts_payload;
+
+        if (!is_array($contacts)) return true; // Nothing to process
+
+        // If updating, soft-delete existing contacts first
+        if ($is_update) {
+            $delete_values = [
+                'is_deleted' => 1,
+                'updated_by' => $this->payload['requester'],
+                'updated_on' => date('Y-m-d H:i:s')
+            ];
+            $this->customer_contact->update(['customer_id' => $customer_id], $delete_values);
+        }
+
         foreach ($contacts as $contact) {
-            if (empty($contact['first_name']) && empty($contact['last_name'])) continue;
+            if (empty($contact['first_name']) && empty($contact['last_name'])) {
+                continue;
+            }
+
             $contact_data = [
                 'customer_id'    => $customer_id,
                 'first_name'     => $contact['first_name']   ?? '',
@@ -154,322 +271,187 @@ class Customers extends MYTController
                 'role'           => ($contact['role'] ?? '') === 'Others'
                                         ? ($contact['other_role'] ?? 'Others')
                                         : ($contact['role'] ?? null),
-                                        
-                'added_by'       => $this->requested_by,
+                'added_by'       => $this->payload['requester'],
                 'added_on'       => date('Y-m-d H:i:s'),
             ];
-            if (!$this->customerContactModel->insert($contact_data)) {
-                $this->db->transRollback();
-                $response = $this->fail('Customer created but failed to save contact.');
-                $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-                return $response;
+
+            if (!$this->customer_contact->insert($contact_data)) {
+                return false;
             }
         }
 
-        // Handle attachments
-        $uploaded_files = $this->request->getFileMultiple('attachments');
-        if (!empty($uploaded_files)) {
-            $upload_path = FCPATH . 'uploads/customers/' . $customer_id . '/';
-            if (!is_dir($upload_path)) mkdir($upload_path, 0755, true);
-
-            foreach ($uploaded_files as $file) {
-                if (!$file->isValid() || $file->hasMoved()) continue;
-                $new_name = $file->getRandomName();
-                $client_name = $file->getClientName(); // Dynamic name formatted as tradename_filename.ext from frontend
-                $file->move($upload_path, $new_name);
-                $attachment_data = [
-                    'customer_id' => $customer_id,
-                    'file_name'   => $client_name,
-                    'file_path'   => 'uploads/customers/' . $customer_id . '/' . $new_name,
-                    'added_by'    => $this->requested_by,
-                    'added_on'    => date('Y-m-d H:i:s'),
-                ];
-                if (!$this->customerAttachmentModel->insert($attachment_data)) {
-                    $this->db->transRollback();
-                    $response = $this->fail('Customer created but failed to save attachment.');
-                    $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-                    return $response;
-                }
-            }
-        }
-
-        $this->db->transCommit();
-        $response = $this->respond(['response' => 'Customer added successfully.']);
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+        return true;
     }
 
-    public function update($id = null)
+    /**
+     * Delete customer
+     */
+    public function delete()
     {
-        if (($response = $this->_api_verification('customers', 'update')) !== true)
-            return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $customer_id = $this->request->getPost('customer_id') 
-                       ?: ($this->request->getPost('id') 
-                       ?: $this->request->getVar('customer_id'));
-                       
-        $condition   = ['id' => $customer_id, 'is_deleted' => 0];
-
-        if (!$this->customerModel->select('', $condition, 1)) {
-            $response = $this->failNotFound('Customer not found.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
+        if (($response = $this->_api_validation()) !== true) {
             return $response;
         }
 
-        $contacts_json = $this->request->getVar('contacts');
-        $contacts      = json_decode($contacts_json, true) ?? [];
-        $primary       = $contacts[0] ?? [];
+        $customer_id = $this->payload['customer_id'];
+        $where       = ['id' => $customer_id, 'is_deleted' => 0];
 
-        $data = [
-            'first_name'     => $primary['first_name']    ?? '',
-            'last_name'      => $primary['last_name']     ?? '',
-            'trade_name'     => $this->request->getVar('trade_name')    ?: null,
-            'bir_name'       => $this->request->getVar('bir_name')      ?: null,
-            'business_type'  => $this->request->getVar('business_type')  ?: null,
-            'bir_address'    => $this->request->getVar('bir_address')    ?: null,
-            'bir_region'     => $this->request->getVar('bir_region')     ?: null,
-            'bir_province'   => $this->request->getVar('bir_province')   ?: null,
-            'bir_city'       => $this->request->getVar('bir_city')       ?: null,
-            'bir_barangay'   => $this->request->getVar('bir_barangay')   ?: null,
-            'bir_street'     => $this->request->getVar('bir_street')     ?: null,
-            'trade_address'  => $this->request->getVar('trade_address')  ?: null,
-            'trade_region'   => $this->request->getVar('trade_region')   ?: null,
-            'trade_province' => $this->request->getVar('trade_province') ?: null,
-            'trade_city'     => $this->request->getVar('trade_city')     ?: null,
-            'trade_barangay' => $this->request->getVar('trade_barangay') ?: null,
-            'trade_street'   => $this->request->getVar('trade_street')   ?: null,
-            'tin'            => $this->request->getVar('tin')           ?: null,
-            'term'           => $this->request->getVar('term')          ?: 0,
-            'credit_limit'   => $this->request->getVar('credit_limit')  ?: 0,
-            'vat_type'       => $this->request->getVar('vat_type')      ?: null,
-            'bir_2307'       => $this->request->getVar('bir_2307')      ?: null,
-            'contact_person' => $primary['role']          ?? null,
-            'contact_number' => $primary['number']        ?? null,
-            'email'          => $this->request->getVar('email')         ?: null,
-            'address'        => $this->request->getVar('address')       ?: null,
-            'updated_by'     => $this->requested_by ?: ($_SERVER['HTTP_USER_KEY'] ?? 1),
-            'updated_on'     => date('Y-m-d H:i:s'),
-        ];
-
-        $this->db = db_connect();
         $this->db->transBegin();
 
-        if (!$this->customerModel->custom_update($condition, $data)) {
+        if (!$customer = $this->customer->select('', $where, 1)) {
             $this->db->transRollback();
-            $response = $this->fail('Unable to update customer.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        // Soft-delete old contacts then re-insert
-        $this->db->query(
-            "UPDATE customer_contact SET is_deleted = 1 WHERE customer_id = ?",
-            [$customer_id]
-        );
-
-        foreach ($contacts as $contact) {
-            if (empty($contact['first_name']) && empty($contact['last_name'])) continue;
-            $contact_data = [
-                'customer_id'    => $customer_id,
-                'first_name'     => $contact['first_name']   ?? '',
-                'middle_name'    => $contact['middle_name']  ?? null,
-                'last_name'      => $contact['last_name']    ?? '',
-                'suffix'         => $contact['suffix']       ?? null,
-                'contact_number' => $contact['number']       ?? null,
-                'email'          => $contact['email']        ?? null,
-                'role'           => ($contact['role'] ?? '') === 'Others'
-                                        ? ($contact['other_role'] ?? 'Others')
-                                        : ($contact['role'] ?? null),
-                                        
-                'added_by'       => $this->requested_by,
-                'added_on'       => date('Y-m-d H:i:s'),
-            ];
-            if (!$this->customerContactModel->insert($contact_data)) {
-                $this->db->transRollback();
-                $response = $this->fail('Customer updated but failed to save contact.');
-                $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-                return $response;
-            }
-        }
-        
-        if (!empty($uploaded_files)) {
-            foreach ($uploaded_files as $file) {
-                log_message('error', 'File name: ' . $file->getName());
-                log_message('error', 'File valid: ' . ($file->isValid() ? 'yes' : 'no'));
-                log_message('error', 'File error: ' . $file->getError());
-                log_message('error', 'File moved: ' . ($file->hasMoved() ? 'yes' : 'no'));
-            }
-        }
-
-        $uploaded_files = $this->request->getFileMultiple('attachments');
-        if (!empty($uploaded_files)) {
-            $upload_path = FCPATH . 'uploads/customers/' . $customer_id . '/';
-            if (!is_dir($upload_path)) {
-                mkdir($upload_path, 0755, true);
-            }
-            foreach ($uploaded_files as $file) {
-                if (!$file->isValid() || $file->hasMoved()) continue;
-                $new_name    = $file->getRandomName();
-                $client_name = $file->getClientName();
-                $file->move($upload_path, $new_name);
-                $attachment_data = [
-                    'customer_id' => $customer_id,
-                    'file_name'   => $client_name,
-                    'file_path'   => 'uploads/customers/' . $customer_id . '/' . $new_name,
-                    'added_by'    => $this->requested_by ?: ($_SERVER['HTTP_USER_KEY'] ?? 1),
-                    'added_on'    => date('Y-m-d H:i:s'),
-                ];
-                if (!$this->customerAttachmentModel->insert($attachment_data)) {
-                    $this->db->transRollback();
-                    $response = $this->fail('Customer updated but failed to save attachment.');
-                    $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-                    return $response;
-                }
-            }
-        }
-
-        $this->db->transCommit();
-        $response = $this->respond(['response' => 'Customer updated successfully.', 'status' => 'success']);
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
-}
-
-    public function delete($id = null)
-    {
-        if (($response = $this->_api_verification('customers', 'delete')) !== true)
-            return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $customer_id = $this->request->getVar('customer_id');
-        $condition   = ['id' => $customer_id, 'is_deleted' => 0];
-
-        $data = [
-            'is_deleted' => 1,
-            'updated_by' => $this->requested_by,
-            'updated_on' => date('Y-m-d H:i:s')
-        ];
-
-        $this->db = db_connect();
-        $this->db->transBegin();
-
-        if (!$this->customerModel->select('', $condition, 1)) {
-            $response = $this->failNotFound('Customer not found.');
-        } elseif (!$this->customerModel->custom_update($condition, $data)) {
+            $response_status = FAIL_NOT_FOUND;
+            $response = ['Customer not found.'];
+        } elseif (!$this->_attempt_delete($customer_id)) {
             $this->db->transRollback();
-            $response = $this->fail('Unable to delete customer. Please try again.');
+            $response_status = FAIL;
+            $response = ['Failed to delete customer.'];
         } else {
             $this->db->transCommit();
-            $response = $this->respond(['response' => 'Customer deleted successfully.']);
+            $response_status = SUCCESS;
+            $response = ['message' => 'Customer deleted successfully.'];
         }
 
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+        return $this->_create_response($response_status, $response);
     }
 
-    public function get_suggestions()
-{
-    if (($response = $this->_api_verification('customers', 'get_suggestions')) !== true)
-        return $response;
+    /**
+     * Attempt delete
+     */
+    protected function _attempt_delete($customer_id)
+    {
+        $where  = ['id' => $customer_id];
+        $values = [
+            'is_deleted' => 1,
+            'updated_by' => $this->payload['requester'],
+            'updated_on' => date('Y-m-d H:i:s'),
+        ];
 
-    $token = $this->request->getVar('token');
-    if (($response = $this->_verify_requester($token)) !== true)
-        return $response;
+        if (!$this->customer->update($where, $values)) {
+            $this->error_message = $this->customer->error();
+            return false;
+        }
 
-    $keyword = $this->request->getVar('keyword') ?: '';
+        return true;
+    }
 
-    $database = \Config\Database::connect();
+    /**
+     * Upload attachments
+     */
+    public function _upload_attachments($customer_id, $path)
+    {
+        $files     = $this->request->getFileMultiple('attachments');
+        $file_path = $path . $customer_id;
 
-    $customers = $database->query("
-        SELECT id, CONCAT(first_name, ' ', last_name, IFNULL(CONCAT(' — ', trade_name), '')) AS label
-        FROM customer
-        WHERE is_deleted = 0
-          AND (first_name LIKE ? OR last_name LIKE ? OR trade_name LIKE ? OR tin LIKE ?)
-        LIMIT 10
-    ", ["%$keyword%", "%$keyword%", "%$keyword%", "%$keyword%"])->getResultArray();
+        if (empty($files)) {
+            return false;
+        }
 
-    $response = $this->respond([
-        'data'   => ['customers' => $customers],
-        'status' => 'success'
-    ]);
-    
-    $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-    return $response;
-}
+        $dir = $file_path . '/';
+        if (!is_dir($dir)) {
+            mkdir($dir, 0755, true);
+            write_file($dir . 'index.html', 'Directory access is forbidden.');
+        }
 
+        foreach ($files as $file) {
+            if (!$file->isValid() || $file->hasMoved()) {
+                continue;
+            }
+
+            $client_name = $file->getClientName();
+            $mime_type   = $file->getMimeType();
+            $where       = ['customer_id' => $customer_id, 'file_name' => $client_name, 'is_deleted' => 0];
+
+            if (empty($this->customer_attachment->select('', $where))) {
+                $new_name = $file->getRandomName();
+                $file->move($dir, $new_name);
+
+                $data = [
+                    'customer_id' => $customer_id,
+                    'file_name'   => $client_name,
+                    'file_path'   => $file_path . '/' . $new_name,
+                    'file_url'    => base_url($file_path . '/' . $new_name),
+                    'mime'        => $mime_type,
+                    'added_by'    => $this->payload['requester'],
+                    'added_on'    => date('Y-m-d H:i:s'),
+                ];
+
+                if (!$this->customer_attachment->insert($data)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Get attachments
+     */
     public function get_attachments()
     {
-        if (($response = $this->_api_verification('customers', 'get_attachments')) !== true)
+        if (($response = $this->_api_validation()) !== true) {
             return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $customer_id = $this->request->getVar('customer_id');
-        $attachments = $this->customerAttachmentModel->get_by_customer_id($customer_id);
-
-        $response = $this->respond(['data' => $attachments ?: [], 'status' => 'success']);
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
-    }
-
-    public function download_attachment()
-    {
-        $file_path = $this->request->getVar('file_path');
-        $file_name = $this->request->getVar('file_name');
-        $full_path = FCPATH . $file_path;
-
-        if (!file_exists($full_path)) {
-            return $this->failNotFound('File not found.');
         }
 
-        $mime = mime_content_type($full_path);
+        $customer_id = $this->payload['customer_id'];
+        $where       = ['customer_id' => $customer_id, 'is_deleted' => 0];
+        $attachments = $this->customer_attachment->select('', $where) ?: [];
 
-        return $this->response
-            ->setHeader('Content-Type', $mime)
-            ->setHeader('Content-Disposition', 'attachment; filename="' . $file_name . '"')
-            ->setHeader('Content-Length', filesize($full_path))
-            ->setBody(file_get_contents($full_path));
+        $response_status = SUCCESS;
+        $response        = ['data' => $attachments];
+
+        return $this->_create_response($response_status, $response);
     }
 
+    /**
+     * Delete attachment
+     */
     public function delete_attachment()
     {
-        if (($response = $this->_api_verification('customers', 'delete_attachment')) !== true)
+        if (($response = $this->_api_validation()) !== true) {
             return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $attachment_id = $this->request->getVar('attachment_id');
-        $condition     = ['id' => $attachment_id, 'is_deleted' => 0];
-        $data          = ['is_deleted' => 1, 'updated_by' => $this->requested_by, 'updated_on' => date('Y-m-d H:i:s')];
-
-        $this->db = db_connect();
-        $this->customerAttachmentModel->custom_update($condition, $data);
-
-        if ($this->db->error()['code']) {
-            $response = $this->fail('Failed to remove attachment.');
-        } else {
-            $response = $this->respond(['response' => 'Attachment removed.', 'status' => 'success']);
         }
 
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+        $attachment_id = $this->payload['attachment_id'];
+        $where         = ['id' => $attachment_id, 'is_deleted' => 0];
+
+        if (!$attachment = $this->customer_attachment->select('', $where, 1)) {
+            $response_status = FAIL_NOT_FOUND;
+            $response        = ['Attachment not found.'];
+        } else {
+            $values = [
+                'is_deleted' => 1,
+                'updated_by' => $this->payload['requester'],
+                'updated_on' => date('Y-m-d H:i:s'),
+            ];
+
+            if (!$this->customer_attachment->update(['id' => $attachment_id], $values)) {
+                $response_status = FAIL;
+                $response        = ['Failed to delete attachment.'];
+            } else {
+                $response_status = SUCCESS;
+                $response        = ['message' => 'Attachment deleted successfully.'];
+            }
+        }
+
+        return $this->_create_response($response_status, $response);
     }
 
-    protected function _load_essentials()
+    /**
+     * Get suggestions
+     */
+    public function get_suggestions()
     {
-        $this->customerModel           = model('App\Models\Customer');
-        $this->customerContactModel    = model('App\Models\Customer_contact');  // add this
-        $this->customerAttachmentModel = model('App\Models\Customer_attachment');
-        $this->webappResponseModel     = model('App\Models\Webapp_response');
+        if (($response = $this->_api_validation()) !== true) {
+            return $response;
+        }
+
+        $keyword   = $this->payload['keyword'] ?? '';
+        $customers = $this->customer->get_suggestions($keyword) ?: [];
+
+        $response_status = SUCCESS;
+        $response        = ['data' => ['customers' => $customers]];
+
+        return $this->_create_response($response_status, $response);
     }
 }

@@ -2,249 +2,252 @@
 
 namespace App\Controllers;
 
+use App\Core\MYT_Controller;
 use App\Models\User;
-use App\Models\Webapp_response;
+use App\Models\Driver;
 
-class Users extends MYTController
+class Users extends MYT_Controller
 {
-    protected $userModel;
-    protected $webappResponseModel;
+    protected $user;
+    protected $driver;
 
-    public function __construct()
+    public function initController($request, $response, $logger)
     {
-        $this->api_key      = $_SERVER['HTTP_API_KEY']  ?? '';
-        $this->user_key     = $_SERVER['HTTP_USER_KEY'] ?? '';
-        $this->requested_by = $this->user_key;
-        $this->userModel           = new User();
-        $this->webappResponseModel = new Webapp_response();
+        $this->public_page = true;
+        parent::initController($request, $response, $logger);
+        $this->_load_essentials();
     }
 
-    public function index()
+    protected function _load_essentials()
     {
-        if (($response = $this->_api_verification('users', 'index')) !== true)
-            return $response;
+        $this->user   = new User();
+        $this->driver = new Driver(); 
+        $this->db     = \Config\Database::connect();
+    }
 
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
+    public function get()
+    {
+        if (($response = $this->_api_validation()) !== true) {
             return $response;
-
-        $users = $this->userModel->get_all();
-        if (!$users) {
-            $response = $this->failNotFound('No users found.');
-        } else {
-            $response = $this->respond(['data' => $users, 'status' => 'success']);
         }
 
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+        $user_id = $this->payload['user_id'] ?? null;
+        $role    = $this->payload['role']    ?? null;
+
+        $users = $this->user->get_details($user_id, $role) ?: [];
+
+        $response_status = empty($users) ? FAIL_NOT_FOUND : SUCCESS;
+        $response        = empty($users) ? ['No users found.'] : ['data' => $user_id ? $users[0] : $users];
+
+        return $this->_create_response($response_status, $response);
     }
 
     public function create()
     {
-        if (($response = $this->_api_verification('users', 'create')) !== true)
+        if (($response = $this->_api_validation()) !== true) {
             return $response;
+        }
 
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
+        $this->db->transBegin();
 
-        $role = $this->request->getVar('role') ?: 'viewer';
-        $driver_id = $role === 'driver' ? ($this->request->getVar('driver_id') ?: null) : null;
+        if (!$user_id = $this->_attempt_create()) {
+            $this->db->transRollback();
+            $response_status = FAIL;
+            $response        = ['Failed to add user.'];
+        } else {
+            $this->db->transCommit();
+            $response_status = SUCCESS;
+            $response        = [
+                'user_id' => $user_id, 
+                'message' => 'User added successfully.'
+            ];
+        }
 
-        $data = [
-            'first_name' => $this->request->getVar('first_name'),
-            'last_name'  => $this->request->getVar('last_name'),
-            'email'      => $this->request->getVar('email'),
-            'password'   => password_hash($this->request->getVar('password'), PASSWORD_BCRYPT),
+        return $this->_create_response($response_status, $response);
+    }
+
+    private function _attempt_create()
+    {
+        $role      = $this->payload['role'] ?? 'viewer';
+        $driver_id = $role === 'driver' ? ($this->payload['driver_id'] ?? null) : null;
+
+        $values = [
+            'first_name' => $this->payload['first_name'],
+            'last_name'  => $this->payload['last_name'],
+            'email'      => $this->payload['email'],
+            'password'   => password_hash($this->payload['password'], PASSWORD_BCRYPT),
             'role'       => $role,
             'driver_id'  => $driver_id,
-            'added_by'   => $this->requested_by,
+            'added_by'   => $this->payload['requester'],
             'added_on'   => date('Y-m-d H:i:s'),
         ];
 
-        $this->db = db_connect();
-        $this->db->transBegin();
-
-        if (!$this->userModel->insert($data)) {
-            $this->db->transRollback();
-            $response = $this->fail('Unable to add user. Please try again.');
-        } else {
-            $new_user_id = $this->db->insertID();
-
-            if ($driver_id) {
-                $this->db->table('driver')
-                    ->where('id', $driver_id)
-                    ->update(['user_id' => $new_user_id]);
-            }
-
-            $this->db->transCommit();
-            $response = $this->respond(['response' => 'User added successfully.', 'status' => 'success']);
+        if (!$user_id = $this->user->insert($values)) {
+            return false;
         }
 
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+        if ($driver_id) {
+            $this->driver->update(
+                ['id' => $driver_id], 
+                ['user_id' => $user_id, 'updated_by' => $this->payload['requester'], 'updated_on' => date('Y-m-d H:i:s')]
+            );
+        }
+
+        return $user_id;
     }
 
-    public function update($id = null)
+    public function update()
     {
-        if (($response = $this->_api_verification('users', 'update')) !== true)
-            return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $user_id   = $this->request->getVar('user_id');
-        $condition = ['id' => $user_id, 'is_deleted' => 0];
-
-        if (!$this->userModel->select('', $condition, 1)) {
-            $response = $this->failNotFound('User not found.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
+        if (($response = $this->_api_validation()) !== true) {
             return $response;
         }
 
-        $role      = $this->request->getVar('role') ?: 'viewer';
-        $driver_id = $role === 'driver' ? ($this->request->getVar('driver_id') ?: null) : null;
-        $user_id   = $this->request->getVar('user_id');
+        $user_id = $this->payload['user_id'];
+        $where   = ['id' => $user_id, 'is_deleted' => 0];
 
-        // Fetch the current driver_id before overwriting it
-        $existing = $this->userModel->select('', ['id' => $user_id, 'is_deleted' => 0], 1);
-        $old_driver_id = $existing['driver_id'] ?? null;
+        $this->db->transBegin();
 
-        $data = [
-            'first_name' => $this->request->getVar('first_name'),
-            'last_name'  => $this->request->getVar('last_name'),
-            'email'      => $this->request->getVar('email'),
+        if (!$user = $this->user->select('', $where, 1)) {
+            $this->db->transRollback();
+            $response_status = FAIL_NOT_FOUND;
+            $response        = ['User not found.'];
+        } elseif (!$this->_attempt_update($user)) {
+            $this->db->transRollback();
+            $response_status = FAIL;
+            $response        = ['Failed to update user.'];
+        } else {
+            $this->db->transCommit();
+            $response_status = SUCCESS;
+            $response        = ['message' => 'User updated successfully.'];
+        }
+
+        return $this->_create_response($response_status, $response);
+    }
+
+    private function _attempt_update($user)
+    {
+        $role      = $this->payload['role'] ?? 'viewer';
+        $driver_id = $role === 'driver' ? ($this->payload['driver_id'] ?? null) : null;
+
+        $values = [
+            'first_name' => $this->payload['first_name'],
+            'last_name'  => $this->payload['last_name'],
+            'email'      => $this->payload['email'],
             'role'       => $role,
             'driver_id'  => $driver_id,
-            'updated_by' => $this->requested_by,
+            'updated_by' => $this->payload['requester'],
             'updated_on' => date('Y-m-d H:i:s'),
         ];
 
-        $password = $this->request->getVar('password');
-        if ($password) {
-            $data['password'] = password_hash($password, PASSWORD_BCRYPT);
+        if (!empty($this->payload['password'])) {
+            $values['password'] = password_hash($this->payload['password'], PASSWORD_BCRYPT);
         }
 
-        $this->db = db_connect();
-        $this->db->transBegin();
-
-        if (!$this->userModel->update($user_id, $data)) {
-            $this->db->transRollback();
-            $response = $this->fail('Unable to update user. Please try again.');
-        } else {
-            if ($old_driver_id && $old_driver_id !== $driver_id) {
-                $this->db->table('driver')
-                    ->where('id', $old_driver_id)
-                    ->update(['user_id' => null]);
-            }
-
-            if ($driver_id) {
-                $this->db->table('driver')
-                    ->where('id', $driver_id)
-                    ->update(['user_id' => $user_id]);
-            }
-
-            $this->db->transCommit();
-            $response = $this->respond(['response' => 'User updated successfully.', 'status' => 'success']);
+        if (!$this->user->update(['id' => $user->id], $values)) {
+            return false;
         }
 
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+        $old_driver_id = $user->driver_id ?? null;
+
+        // Unlink previous driver if it changed
+        if ($old_driver_id && $old_driver_id !== $driver_id) {
+            $this->driver->update(
+                ['id' => $old_driver_id], 
+                ['user_id' => null, 'updated_by' => $this->payload['requester'], 'updated_on' => date('Y-m-d H:i:s')]
+            );
+        }
+
+        // Link new driver
+        if ($driver_id) {
+            $this->driver->update(
+                ['id' => $driver_id], 
+                ['user_id' => $user->id, 'updated_by' => $this->payload['requester'], 'updated_on' => date('Y-m-d H:i:s')]
+            );
+        }
+
+        return true;
     }
 
-    public function delete($id = null)
+    public function delete()
     {
-        if (($response = $this->_api_verification('users', 'delete')) !== true)
+        if (($response = $this->_api_validation()) !== true) {
             return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $user_id   = $this->request->getVar('user_id');
-        $condition = ['id' => $user_id, 'is_deleted' => 0];
-
-        $data = [
-            'is_deleted' => 1,
-            'updated_by' => $this->requested_by,
-            'updated_on' => date('Y-m-d H:i:s'),
-        ];
-
-        $this->db = db_connect();
-        $this->db->transBegin();
-
-        if (!$this->userModel->select('', $condition, 1)) {
-            $response = $this->failNotFound('User not found.');
-        } elseif (!$this->userModel->update($condition, $data)) {
-            $this->db->transRollback();
-            $response = $this->fail('Unable to delete user. Please try again.');
-        } else {
-            $this->db->transCommit();
-            $response = $this->respond(['response' => 'User deleted successfully.', 'status' => 'success']);
         }
 
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+        $user_id = $this->payload['user_id'];
+        $where   = ['id' => $user_id, 'is_deleted' => 0];
+
+        $this->db->transBegin();
+
+        if (!$user = $this->user->select('', $where, 1)) {
+            $this->db->transRollback();
+            $response_status = FAIL_NOT_FOUND;
+            $response        = ['User not found.'];
+        } elseif (!$this->_attempt_delete($user)) {
+            $this->db->transRollback();
+            $response_status = FAIL;
+            $response        = ['Failed to delete user.'];
+        } else {
+            $this->db->transCommit();
+            $response_status = SUCCESS;
+            $response        = ['message' => 'User deleted successfully.'];
+        }
+
+        return $this->_create_response($response_status, $response);
+    }
+
+    private function _attempt_delete($user)
+    {
+        $values = [
+            'is_deleted' => 1, 
+            'updated_by' => $this->payload['requester'], 
+            'updated_on' => date('Y-m-d H:i:s')
+        ];
+
+        if (!$this->user->update(['id' => $user->id], $values)) {
+            return false;
+        }
+
+        // Optionally, release the driver if the user is deleted
+        if ($user->driver_id) {
+            $this->driver->update(
+                ['id' => $user->driver_id], 
+                ['user_id' => null, 'updated_by' => $this->payload['requester'], 'updated_on' => date('Y-m-d H:i:s')]
+            );
+        }
+
+        return true;
     }
 
     public function get_suggestions()
     {
-        if (($response = $this->_api_verification('users', 'get_suggestions')) !== true)
+        if (($response = $this->_api_validation()) !== true) {
             return $response;
+        }
 
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
+        $keyword = $this->payload['keyword'] ?? '';
+        $users   = $this->user->get_suggestions($keyword) ?: [];
 
-        $keyword = $this->request->getVar('keyword') ?: '';
-
-        $database = \Config\Database::connect();
-
-        $users = $database->query("
-            SELECT id, CONCAT(first_name, ' ', last_name, ' — ', email) AS label
-            FROM user
-            WHERE is_deleted = 0
-              AND (first_name LIKE ? OR last_name LIKE ? OR email LIKE ? OR role LIKE ?)
-            LIMIT 10
-        ", ["%$keyword%", "%$keyword%", "%$keyword%", "%$keyword%"])->getResultArray();
-
-        $response = $this->respond([
-            'data'   => ['users' => $users],
-            'status' => 'success'
-        ]);
-
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+        return $this->_create_response(SUCCESS, ['data' => ['users' => $users]]);
     }
 
     public function get_drivers_suggestions()
     {
-        if (($response = $this->_api_verification('users', 'get_drivers_suggestions')) !== true)
+        if (($response = $this->_api_validation()) !== true) {
             return $response;
+        }
 
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $keyword = $this->request->getVar('keyword') ?: '';
-
+        $keyword = $this->payload['keyword'] ?? '';
+        
         $database = \Config\Database::connect();
-
-        // Assuming your table name is 'driver' and contains columns 'id', 'first_name', 'last_name'
         $drivers = $database->query("
-            SELECT id, first_name, last_name
+            SELECT id, CONCAT(first_name, ' ', last_name) AS label
             FROM driver
-            WHERE first_name LIKE ? OR last_name LIKE ?
+            WHERE is_deleted = 0
+              AND (first_name LIKE ? OR last_name LIKE ?)
             LIMIT 10
-        ", ["%$keyword%", "%$keyword%"])->getResultArray();
+        ", ["%$keyword%", "%$keyword%"])->getResultArray() ?: [];
 
-        $response = $this->respond([
-            'data'   => ['drivers' => $drivers],
-            'status' => 'success'
-        ]);
-
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+        return $this->_create_response(SUCCESS, ['data' => ['drivers' => $drivers]]);
     }
 }

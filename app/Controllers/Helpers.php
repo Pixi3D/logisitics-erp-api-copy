@@ -2,349 +2,375 @@
 
 namespace App\Controllers;
 
-class Helpers extends MYTController
-{
-    protected $helperModel;
-    protected $helperAttachmentModel;
-    protected $webappResponseModel;
+use App\Core\MYT_Controller;
+use App\Models\Helper;
+use App\Models\Helper_attachment;
 
-    public function __construct()
+class Helpers extends MYT_Controller
+{
+    protected $helper;
+    protected $helper_attachment;
+
+    public function initController($request, $response, $logger)
     {
-        $this->api_key      = $_SERVER['HTTP_API_KEY']  ?? '';
-        $this->user_key     = $_SERVER['HTTP_USER_KEY'] ?? '';
-        $this->requested_by = $this->user_key;
+        $this->public_page = true;
+        parent::initController($request, $response, $logger);
+        helper(['filesystem', 'text']);
         $this->_load_essentials();
     }
 
-    public function index()
+    protected function _load_essentials()
     {
-        if (($response = $this->_api_verification('helpers', 'index')) !== true)
-            return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        if (!$helpers = $this->helperModel->get_all()) {
-            $response = $this->failNotFound('No helpers found.');
-        } else {
-            $response = $this->respond(['data' => $helpers, 'status' => 'success']);
-        }
-
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+        $this->helper            = new Helper();
+        $this->helper_attachment = new Helper_attachment();
+        $this->db                = \Config\Database::connect();
     }
 
-    public function search()
+    /**
+     * Get helpers
+     */
+    public function get()
     {
-        if (($response = $this->_api_verification('helpers', 'search')) !== true)
+        if (($response = $this->_api_validation()) !== true) {
             return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $name   = $this->request->getVar('name')   ?: null;
-        $status = $this->request->getVar('status') ?: null;
-
-        if (!$helpers = $this->helperModel->search($name, $status)) {
-            $response = $this->failNotFound('No helpers found.');
-        } else {
-            $response = $this->respond(['data' => $helpers, 'status' => 'success']);
         }
 
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
-    }
+        $helper_id = $this->payload['helper_id'] ?? null;
 
-    public function details()
-    {
-        if (($response = $this->_api_verification('helpers', 'details')) !== true)
-            return $response;
+        $helpers = $this->helper->get_details($helper_id) ?: [];
 
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $helper_id = $this->request->getVar('helper_id');
-
-        if (!$helper = $this->helperModel->get_details_by_id($helper_id)) {
-            $response = $this->failNotFound('Helper not found.');
+        if (!$helpers) {
+            $response_status = FAIL_NOT_FOUND;
+            $response = ['No helpers found.'];
         } else {
-            $response = $this->respond(['data' => $helper, 'status' => 'success']);
+            $response_status = SUCCESS;
+            $response = ['data' => $helpers];
         }
 
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+        return $this->_create_response($response_status, $response);
     }
 
+    /**
+     * Create helper
+     */
     public function create()
     {
-        if (($response = $this->_api_verification('helpers', 'create')) !== true)
+        if (($response = $this->_api_validation()) !== true) {
             return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $data = [
-            'first_name'                      => $this->request->getVar('first_name'),
-            'middle_name'                     => $this->request->getVar('middle_name')                     ?: null,
-            'last_name'                       => $this->request->getVar('last_name'),
-            'suffix'                          => $this->request->getVar('suffix')                          ?: null,
-            'birthdate'                       => $this->request->getVar('birthdate')                       ?: null,
-            'gender'                          => $this->request->getVar('gender')                          ?: null,
-            'civil_status'                    => $this->request->getVar('civil_status')                    ?: null,
-            'nationality'                     => $this->request->getVar('nationality')                     ?: null,
-            'religion'                        => $this->request->getVar('religion')                        ?: null,
-            'email'                           => $this->request->getVar('email')                           ?: null,
-            'contact_number'                  => $this->request->getVar('contact_number')                  ?: null,
-            'address'                         => $this->request->getVar('address')                         ?: null,
-            'emergency_contact_name'          => $this->request->getVar('emergency_contact_name')          ?: null,
-            'emergency_contact_number'        => $this->request->getVar('emergency_contact_number')        ?: null,
-            'emergency_contact_relationship'  => $this->request->getVar('emergency_contact_relationship')  ?: null,
-            'emergency_contact_address'       => $this->request->getVar('emergency_contact_address')       ?: null,
-            'sss_number'                      => $this->request->getVar('sss_number')                      ?: null,
-            'pagibig_number'                  => $this->request->getVar('pagibig_number')                  ?: null,
-            'philhealth_number'               => $this->request->getVar('philhealth_number')               ?: null,
-            'tin_number'                      => $this->request->getVar('tin_number')                      ?: null,
-            'status'                          => 'active',
-            'added_by'                        => $this->requested_by,
-            'added_on'                        => date('Y-m-d H:i:s')
-        ];
-
-        $this->db = db_connect();
-        $this->db->transBegin();
-
-        if (!$helper_id = $this->helperModel->insert($data)) {
-            $this->db->transRollback();
-            $response = $this->fail('Unable to add helper. Please try again.');
-        } else {
-            $helper_id = $this->helperModel->getInsertID();
-            $files = $this->request->getFiles();
-            if (!empty($files['attachments'])) {
-                $upload_path = FCPATH . 'uploads/helpers/' . $helper_id . '/';
-                if (!is_dir($upload_path)) {
-                    mkdir($upload_path, 0755, true);
-                }
-                foreach ($files['attachments'] as $file) {
-                    if (!$file->isValid() || $file->hasMoved()) continue;
-                    $new_name     = $file->getRandomName();
-                    $file->move($upload_path, $new_name);
-                    $client_name  = $file->getClientName();
-                    $helper_name  = preg_replace('/\s+/', '', $this->request->getPost('last_name'));
-                    $ext          = pathinfo($client_name, PATHINFO_EXTENSION);
-                    $display_name = $helper_name . '_License.' . $ext;
-                    $attachment_data = [
-                        'helper_id' => $helper_id,
-                        'file_name' => $display_name,
-                        'file_path' => 'uploads/helpers/' . $helper_id . '/' . $new_name,
-                        'added_by'  => $this->requested_by,
-                        'added_on'  => date('Y-m-d H:i:s'),
-                    ];
-                    if (!$this->helperAttachmentModel->insert($attachment_data)) {
-                        $this->db->transRollback();
-                        $response = $this->fail('Helper created but failed to save attachment.');
-                        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-                        return $response;
-                    }
-                }
-            }
-
-            $this->db->transCommit();
-            $response = $this->respond(['status' => 'success', 'response' => 'Helper added successfully.']);
         }
 
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+        $this->db->transBegin();
+
+        if (!$helper_id = $this->_attempt_create()) {
+            $this->db->transRollback();
+            $response_status = FAIL;
+            $response = ['Failed to add helper.'];
+        } elseif (($this->request->getFileMultiple('attachments') ? true : false) && !$this->_upload_attachments($helper_id, 'assets/helpers/')) {
+            $this->db->transRollback();
+            return $this->fail(['response' => 'Failed to upload attachments. Make sure you have the correct file type, and file does not exceed 5 megabytes.', 'status' => 'error']);
+        } else {
+            $this->db->transCommit();
+            $response_status = SUCCESS;
+            $response = [
+                'helper_id' => $helper_id,
+                'message'   => 'Helper added successfully.'
+            ];
+        }
+
+        return $this->_create_response($response_status, $response);
     }
 
-    public function update($id = null)
+    /**
+     * Attempt create
+     */
+    private function _attempt_create()
     {
-        if (($response = $this->_api_verification('helpers', 'update')) !== true)
-            return $response;
+        $values = [
+            'first_name'                     => $this->payload['first_name'],
+            'middle_name'                    => $this->payload['middle_name']                    ?? null,
+            'last_name'                      => $this->payload['last_name'],
+            'suffix'                         => $this->payload['suffix']                         ?? null,
+            'birthdate'                      => $this->payload['birthdate']                      ?? null,
+            'gender'                         => $this->payload['gender']                         ?? null,
+            'civil_status'                   => $this->payload['civil_status']                   ?? null,
+            'nationality'                    => $this->payload['nationality']                    ?? null,
+            'religion'                       => $this->payload['religion']                       ?? null,
+            'email'                          => $this->payload['email']                          ?? null,
+            'contact_number'                 => $this->payload['contact_number']                 ?? null,
+            'address'                        => $this->payload['address']                        ?? null,
+            'emergency_contact_name'         => $this->payload['emergency_contact_name']         ?? null,
+            'emergency_contact_number'       => $this->payload['emergency_contact_number']       ?? null,
+            'emergency_contact_relationship' => $this->payload['emergency_contact_relationship'] ?? null,
+            'emergency_contact_address'      => $this->payload['emergency_contact_address']      ?? null,
+            'sss_number'                     => $this->payload['sss_number']                     ?? null,
+            'pagibig_number'                 => $this->payload['pagibig_number']                 ?? null,
+            'philhealth_number'              => $this->payload['philhealth_number']              ?? null,
+            'tin_number'                     => $this->payload['tin_number']                     ?? null,
+            'status'                         => 'active',
+            'added_by'                       => $this->payload['requester'],
+            'added_on'                       => date('Y-m-d H:i:s'),
+        ];
 
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
+        if (!$helper_id = $this->helper->insert($values)) {
+            $this->error_message = $this->helper->error();
+            return false;
+        }
 
-        $helper_id = $this->request->getVar('helper_id');
-        $condition = ['id' => $helper_id, 'is_deleted' => 0];
+        return $helper_id;
+    }
 
-        if (!$this->helperModel->get_details_by_id($helper_id)) {
-            $response = $this->failNotFound('Helper not found.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
+    /**
+     * Update helper
+     */
+    public function update()
+    {
+        if (($response = $this->_api_validation()) !== true) {
             return $response;
         }
 
-        $data = [
-            'first_name'                      => $this->request->getVar('first_name'),
-            'middle_name'                     => $this->request->getVar('middle_name')                     ?: null,
-            'last_name'                       => $this->request->getVar('last_name'),
-            'suffix'                          => $this->request->getVar('suffix')                          ?: null,
-            'birthdate'                       => $this->request->getVar('birthdate')                       ?: null,
-            'gender'                          => $this->request->getVar('gender')                          ?: null,
-            'civil_status'                    => $this->request->getVar('civil_status')                    ?: null,
-            'nationality'                     => $this->request->getVar('nationality')                     ?: null,
-            'religion'                        => $this->request->getVar('religion')                        ?: null,
-            'email'                           => $this->request->getVar('email')                           ?: null,
-            'contact_number'                  => $this->request->getVar('contact_number')                  ?: null,
-            'address'                         => $this->request->getVar('address')                         ?: null,
-            'emergency_contact_name'          => $this->request->getVar('emergency_contact_name')          ?: null,
-            'emergency_contact_number'        => $this->request->getVar('emergency_contact_number')        ?: null,
-            'emergency_contact_relationship'  => $this->request->getVar('emergency_contact_relationship')  ?: null,
-            'emergency_contact_address'       => $this->request->getVar('emergency_contact_address')       ?: null,
-            'sss_number'                      => $this->request->getVar('sss_number')                      ?: null,
-            'pagibig_number'                  => $this->request->getVar('pagibig_number')                  ?: null,
-            'philhealth_number'               => $this->request->getVar('philhealth_number')               ?: null,
-            'tin_number'                      => $this->request->getVar('tin_number')                      ?: null,
-            'status'                          => $this->request->getVar('status'),
-            'updated_by'                      => $this->requested_by,
-            'updated_on'                      => date('Y-m-d H:i:s')
-        ];
+        $helper_id = $this->payload['helper_id'];
+        $where     = ['id' => $helper_id, 'is_deleted' => 0];
 
-        $this->db = db_connect();
         $this->db->transBegin();
 
-        if (!$this->helperModel->custom_update($condition, $data)) {
+        if (!$helper = $this->helper->select('', $where, 1)) {
+            $response_status = FAIL_NOT_FOUND;
+            $response = ['Helper not found.'];
+        } elseif (!$this->_attempt_update($helper)) {
             $this->db->transRollback();
-            $response = $this->fail('Unable to update helper. Please try again.');
+            $response_status = FAIL;
+            $response = ['Failed to update helper.'];
+        } elseif (($this->request->getFileMultiple('attachments') ? true : false) && !$this->_upload_attachments($helper_id, 'assets/helpers/')) {
+            $this->db->transRollback();
+            return $this->fail(['response' => 'Failed to upload attachments.', 'status' => 'error']);
         } else {
+            $this->db->transCommit();
+            $response_status = SUCCESS;
+            $response = [
+                'helper_id' => $helper_id,
+                'message'   => 'Helper updated successfully.'
+            ];
+        }
 
-        $files = $this->request->getFiles();
-        if (!empty($files['attachments'])) {
-            $upload_path = FCPATH . 'uploads/helpers/' . $helper_id . '/';
-            if (!is_dir($upload_path)) {
-                mkdir($upload_path, 0755, true);
+        return $this->_create_response($response_status, $response);
+    }
+
+    /**
+     * Attempt update
+     */
+    protected function _attempt_update($helper)
+    {
+        $values = [
+            'first_name'                     => $this->payload['first_name'],
+            'middle_name'                    => $this->payload['middle_name']                    ?? null,
+            'last_name'                      => $this->payload['last_name'],
+            'suffix'                         => $this->payload['suffix']                         ?? null,
+            'birthdate'                      => $this->payload['birthdate']                      ?? null,
+            'gender'                         => $this->payload['gender']                         ?? null,
+            'civil_status'                   => $this->payload['civil_status']                   ?? null,
+            'nationality'                    => $this->payload['nationality']                    ?? null,
+            'religion'                       => $this->payload['religion']                       ?? null,
+            'email'                          => $this->payload['email']                          ?? null,
+            'contact_number'                 => $this->payload['contact_number']                 ?? null,
+            'address'                        => $this->payload['address']                        ?? null,
+            'emergency_contact_name'         => $this->payload['emergency_contact_name']         ?? null,
+            'emergency_contact_number'       => $this->payload['emergency_contact_number']       ?? null,
+            'emergency_contact_relationship' => $this->payload['emergency_contact_relationship'] ?? null,
+            'emergency_contact_address'      => $this->payload['emergency_contact_address']      ?? null,
+            'sss_number'                     => $this->payload['sss_number']                     ?? null,
+            'pagibig_number'                 => $this->payload['pagibig_number']                 ?? null,
+            'philhealth_number'              => $this->payload['philhealth_number']              ?? null,
+            'tin_number'                     => $this->payload['tin_number']                     ?? null,
+            'status'                         => $this->payload['status']                         ?? 'active',
+            'updated_by'                     => $this->payload['requester'],
+            'updated_on'                     => date('Y-m-d H:i:s'),
+        ];
+
+        $where = ['id' => $helper->id];
+
+        if (!$this->helper->update($where, $values)) {
+            $this->error_message = $this->helper->error();
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Delete helper
+     */
+    public function delete()
+    {
+        if (($response = $this->_api_validation()) !== true) {
+            return $response;
+        }
+
+        $helper_id = $this->payload['helper_id'];
+        $where     = ['id' => $helper_id, 'is_deleted' => 0];
+
+        $this->db->transBegin();
+
+        if (!$helper = $this->helper->select('', $where, 1)) {
+            $this->db->transRollback();
+            $response_status = FAIL_NOT_FOUND;
+            $response = ['Helper not found.'];
+        } elseif (!$this->_attempt_delete($helper_id)) {
+            $this->db->transRollback();
+            $response_status = FAIL;
+            $response = ['Failed to delete helper.'];
+        } else {
+            $this->db->transCommit();
+            $response_status = SUCCESS;
+            $response = ['message' => 'Helper deleted successfully.'];
+        }
+
+        return $this->_create_response($response_status, $response);
+    }
+
+    /**
+     * Attempt delete
+     */
+    protected function _attempt_delete($helper_id)
+    {
+        $where  = ['id' => $helper_id];
+        $values = [
+            'is_deleted' => 1,
+            'updated_by' => $this->payload['requester'],
+            'updated_on' => date('Y-m-d H:i:s'),
+        ];
+
+        if (!$this->helper->update($where, $values)) {
+            $this->error_message = $this->helper->error();
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Upload attachments
+     */
+    public function _upload_attachments($helper_id, $path)
+    {
+        $files     = $this->request->getFileMultiple('attachments');
+        $file_path = $path . $helper_id;
+
+        if (empty($files)) {
+            return false;
+        }
+
+        $dir = $file_path . '/';
+        if (!is_dir($dir)) {
+            mkdir($dir, 0755, true);
+            write_file($dir . 'index.html', 'Directory access is forbidden.');
+        }
+
+        foreach ($files as $file) {
+            if (!$file->isValid() || $file->hasMoved()) {
+                continue;
             }
-            foreach ($files['attachments'] as $file) {
-                if (!$file->isValid() || $file->hasMoved()) continue;
-                $new_name     = $file->getRandomName();
-                $file->move($upload_path, $new_name);
-                $client_name  = $file->getClientName();
-                $helper_name  = preg_replace('/\s+/', '', $this->request->getPost('last_name'));
-                $ext          = pathinfo($client_name, PATHINFO_EXTENSION);
-                $display_name = $helper_name . '_License.' . $ext;
-                $attachment_data = [
+
+            if (!in_array($file->getExtension(), ['png', 'jpeg', 'jpg', 'pdf'])) {
+                return false;
+            }
+
+            if ($file->getSize() > 5 * 1024 * 1024) {
+                return false;
+            }
+
+            $file_name = $file->getName();
+            $mime_type = $file->getMimeType();
+            $where     = ['helper_id' => $helper_id, 'file_name' => $file_name, 'is_deleted' => 0];
+
+            if (empty($this->helper_attachment->select('', $where))) {
+                $file->move($dir, $file_name);
+                $data = [
                     'helper_id' => $helper_id,
-                    'file_name' => $display_name,
-                    'file_path' => 'uploads/helpers/' . $helper_id . '/' . $new_name,
-                    'added_by'  => $this->requested_by,
+                    'file_name' => $file_name,
+                    'file_path' => $file_path,
+                    'file_url'  => base_url($file_path . '/' . $file_name),
+                    'mime'      => $mime_type,
+                    'added_by'  => $this->payload['requester'],
                     'added_on'  => date('Y-m-d H:i:s'),
                 ];
-                if (!$this->helperAttachmentModel->insert($attachment_data)) {
-                    $this->db->transRollback();
-                    $response = $this->fail('Helper updated but failed to save attachment.');
-                    $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-                    return $response;
+
+                if (!$this->helper_attachment->insert($data)) {
+                    return false;
                 }
             }
         }
 
-        $this->db->transCommit();
-        $response = $this->respond(['status' => 'success', 'response' => 'Helper updated successfully.']);
-        }
-
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+        return true;
     }
 
+    /**
+     * Get attachments
+     */
     public function get_attachments()
     {
-        if (($response = $this->_api_verification('helpers', 'get_attachments')) !== true)
+        if (($response = $this->_api_validation()) !== true) {
             return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $helper_id   = $this->request->getVar('helper_id');
-        $attachments = $this->helperAttachmentModel->get_by_helper_id($helper_id);
-
-        $response = $this->respond(['data' => $attachments ?: [], 'status' => 'success']);
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
-    }
-
-    public function download_attachment()
-    {
-        $file_path = $this->request->getVar('file_path');
-        $file_name = $this->request->getVar('file_name');
-        $full_path = FCPATH . $file_path;
-
-        if (!file_exists($full_path)) {
-            return $this->failNotFound('File not found.');
         }
 
-        $mime = mime_content_type($full_path);
+        $helper_id   = $this->payload['helper_id'];
+        $where       = ['helper_id' => $helper_id, 'is_deleted' => 0];
+        $attachments = $this->helper_attachment->select('', $where) ?: [];
 
-        return $this->response
-            ->setHeader('Content-Type', $mime)
-            ->setHeader('Content-Disposition', 'attachment; filename="' . $file_name . '"')
-            ->setHeader('Content-Length', filesize($full_path))
-            ->setBody(file_get_contents($full_path));
+        $response_status = SUCCESS;
+        $response        = ['data' => $attachments];
+
+        return $this->_create_response($response_status, $response);
     }
 
+    /**
+     * Delete attachment
+     */
     public function delete_attachment()
     {
-        if (($response = $this->_api_verification('helpers', 'delete_attachment')) !== true)
+        if (($response = $this->_api_validation()) !== true) {
             return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $attachment_id = $this->request->getVar('attachment_id');
-        $condition     = ['id' => $attachment_id, 'is_deleted' => 0];
-        $data          = ['is_deleted' => 1, 'updated_by' => $this->requested_by, 'updated_on' => date('Y-m-d H:i:s')];
-
-        $this->db = db_connect();
-        $this->helperAttachmentModel->custom_update($condition, $data);
-
-        if ($this->db->error()['code']) {
-            $response = $this->fail('Failed to remove attachment.');
-        } else {
-            $response = $this->respond(['response' => 'Attachment removed.', 'status' => 'success']);
         }
 
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+        $attachment_id = $this->payload['attachment_id'];
+        $where         = ['id' => $attachment_id, 'is_deleted' => 0];
+
+        if (!$attachment = $this->helper_attachment->select('', $where, 1)) {
+            $response_status = FAIL_NOT_FOUND;
+            $response        = ['Attachment not found.'];
+        } else {
+            $values = [
+                'is_deleted' => 1,
+                'updated_by' => $this->payload['requester'],
+                'updated_on' => date('Y-m-d H:i:s'),
+            ];
+
+            if (!$this->helper_attachment->update(['id' => $attachment_id], $values)) {
+                $response_status = FAIL;
+                $response        = ['Failed to delete attachment.'];
+            } else {
+                $response_status = SUCCESS;
+                $response        = ['message' => 'Attachment deleted successfully.'];
+            }
+        }
+
+        return $this->_create_response($response_status, $response);
     }
 
+    /**
+     * Get suggestions
+     */
     public function get_suggestions()
-{
-    if (($response = $this->_api_verification('helpers', 'get_suggestions')) !== true)
-        return $response;
+    {
+        if (($response = $this->_api_validation()) !== true) {
+            return $response;
+        }
 
-    $token = $this->request->getVar('token');
-    if (($response = $this->_verify_requester($token)) !== true)
-        return $response;
+        $keyword = $this->payload['keyword'] ?? '';
+        $helpers = $this->helper->get_suggestions($keyword) ?: [];
 
-    $keyword = $this->request->getVar('keyword') ?: '';
+        $response_status = SUCCESS;
+        $response        = ['data' => ['helpers' => $helpers]];
 
-    $database = \Config\Database::connect();
-
-    $helpers = $database->query("
-        SELECT id, CONCAT(first_name, ' ', last_name) AS label
-        FROM helper
-        WHERE is_deleted = 0
-          AND (first_name LIKE ? OR last_name LIKE ? OR contact_number LIKE ?)
-        LIMIT 10
-    ", ["%$keyword%", "%$keyword%", "%$keyword%"])->getResultArray();
-
-    $response = $this->respond([
-        'data'   => ['helpers' => $helpers],
-        'status' => 'success'
-    ]);
-
-    $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-    return $response;
-}
-
-    protected function _load_essentials()
-{
-    $this->helperModel           = model('App\Models\Helper');
-    $this->helperAttachmentModel = model('App\Models\Helper_attachment');
-    $this->webappResponseModel   = model('App\Models\Webapp_response');
-}
+        return $this->_create_response($response_status, $response);
+    }
 }

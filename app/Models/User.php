@@ -1,13 +1,11 @@
 <?php
 
 namespace App\Models;
+use App\Core\MYT_Model;
 
-use CodeIgniter\Model;
-
-class User extends Model
+class User extends MYT_Model
 {
-    protected $table         = 'user';
-    protected $primaryKey    = 'id';
+    protected $primaryKey       = 'id';
     protected $useAutoIncrement = true;
     protected $allowedFields = [
         'first_name',
@@ -25,18 +23,13 @@ class User extends Model
         'is_deleted',
     ];
 
-    public function get_details_by_email($email)
+    public function __construct()
     {
-        $database = \Config\Database::connect();
-        $query = $database->query(
-            'SELECT * FROM user WHERE is_deleted = 0 AND email = ? LIMIT 1',
-            [$email]
-        );
-        $result = $query ? $query->getResultArray() : [];
-        return $result ? $result[0] : false;
+        $this->table = 'user';
+        parent::__construct();
     }
 
-    public function get_all()
+    public function get_details($user_id = null, $role = null)
     {
         $database = \Config\Database::connect();
         $sql = <<<EOT
@@ -53,25 +46,42 @@ SELECT
 FROM user u
 LEFT JOIN driver d ON u.driver_id = d.id
 WHERE u.is_deleted = 0
-ORDER BY u.last_name ASC, u.first_name ASC
 EOT;
-        $query = $database->query($sql);
+        $binds = [];
+        if ($user_id) {
+            $sql .= " AND u.id = ?";
+            $binds[] = $user_id;
+        }
+        if ($role) {
+            $sql .= " AND u.role = ?";
+            $binds[] = $role;
+        }
+        $sql .= " ORDER BY u.last_name ASC, u.first_name ASC";
+
+        $query = $database->query($sql, $binds);
         return $query ? $query->getResultArray() : false;
     }
 
-    public function select($columns = null, $conditions = null, $limit = null)
+    public function get_details_by_email($email)
     {
         $database = \Config\Database::connect();
-        $builder = $database->table($this->table);
-        if (!empty($conditions)) {
-            $query = $builder->getWhere($conditions, $limit ?? 0);
-        } else {
-            $query = $builder->get($limit ?? 0);
-        }
-        if (!$query || empty($query->getResultArray())) {
-            return false;
-        }
-        $result = $query->getResultArray();
-        return $limit === 1 ? $result[0] : $result;
+        $query = $database->query('SELECT * FROM user WHERE is_deleted = 0 AND email = ? LIMIT 1', [$email]);
+        $result = $query ? $query->getResultArray() : [];
+        return $result ? $result[0] : false;
+    }
+
+    public function get_suggestions($keyword = '')
+    {
+        $database = \Config\Database::connect();
+        $sql = <<<EOT
+SELECT id, CONCAT(first_name, ' ', last_name, ' — ', email) AS label
+FROM user
+WHERE is_deleted = 0
+  AND (first_name LIKE ? OR last_name LIKE ? OR email LIKE ? OR role LIKE ?)
+LIMIT 10
+EOT;
+        $binds = ["%$keyword%", "%$keyword%", "%$keyword%", "%$keyword%"];
+        $query = $database->query($sql, $binds);
+        return $query ? $query->getResultArray() : false;
     }
 }

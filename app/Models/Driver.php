@@ -1,10 +1,9 @@
 <?php
 
 namespace App\Models;
+use App\Core\MYT_Model;
 
-use App\Models\MYTModel;
-
-class Driver extends MYTModel
+class Driver extends MYT_Model
 {
     protected $primaryKey       = 'id';
     protected $useAutoIncrement = true;
@@ -38,39 +37,17 @@ class Driver extends MYTModel
         'updated_on',
         'is_deleted'
     ];
+
     public function __construct()
-{
-    parent::__construct();
-    $this->table = 'driver';
-}
-
-    public function get_all()
     {
-        $database = \Config\Database::connect();
-        $sql = <<<EOT
-SELECT *
-FROM driver
-WHERE driver.is_deleted = 0
-ORDER BY driver.last_name ASC, driver.first_name ASC
-EOT;
-        $query = $database->query($sql);
-        return $query ? $query->getResultArray() : false;
+        $this->table = 'driver';
+        parent::__construct();
     }
 
-    public function get_details_by_id($driver_id)
-    {
-        $database = \Config\Database::connect();
-        $sql = <<<EOT
-SELECT *
-FROM driver
-WHERE driver.id = ?
-  AND driver.is_deleted = 0
-EOT;
-        $query = $database->query($sql, [$driver_id]);
-        return $query ? $query->getRowArray() : false;
-    }
-
-    public function search($name = null, $license_number = null, $status = null)
+    /**
+     * Get driver details, handle optional filters for search
+     */
+    public function get_details($driver_id = null, $name = null, $license_number = null, $status = null)
     {
         $database = \Config\Database::connect();
         $sql = <<<EOT
@@ -79,6 +56,11 @@ FROM driver
 WHERE driver.is_deleted = 0
 EOT;
         $binds = [];
+
+        if ($driver_id) {
+            $sql    .= " AND driver.id = ?";
+            $binds[] = $driver_id;
+        }
 
         if ($name) {
             $sql    .= " AND CONCAT(driver.first_name, ' ', driver.last_name) LIKE ?";
@@ -97,6 +79,24 @@ EOT;
 
         $sql .= " ORDER BY driver.last_name ASC, driver.first_name ASC";
 
+        $query = $database->query($sql, $binds);
+        return $query ? $query->getResultArray() : false;
+    }
+
+    /**
+     * Get suggestions for typeahead/search
+     */
+    public function get_suggestions($keyword = '')
+    {
+        $database = \Config\Database::connect();
+        $sql = <<<EOT
+SELECT id, CONCAT(first_name, ' ', last_name, ' — ', COALESCE(license_number, '')) AS label
+FROM driver
+WHERE is_deleted = 0
+  AND (first_name LIKE ? OR last_name LIKE ? OR license_number LIKE ?)
+LIMIT 10
+EOT;
+        $binds = ["%$keyword%", "%$keyword%", "%$keyword%"];
         $query = $database->query($sql, $binds);
         return $query ? $query->getResultArray() : false;
     }

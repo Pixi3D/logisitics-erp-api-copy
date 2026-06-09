@@ -2,7 +2,7 @@
 
 namespace App\Controllers;
 
-class Reports extends MYTController
+class Reports extends MYT_Controller
 {
     protected $webappResponseModel;
 

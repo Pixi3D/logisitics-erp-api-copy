@@ -1,10 +1,9 @@
 <?php
 
 namespace App\Models;
+use App\Core\MYT_Model;
 
-use App\Models\MYTModel;
-
-class Truck_attachment extends MYTModel
+class Truck_attachment extends MYT_Model
 {
     protected $primaryKey       = 'id';
     protected $useAutoIncrement = true;
@@ -13,6 +12,8 @@ class Truck_attachment extends MYTModel
         'file_name',
         'file_type',
         'file_path',
+        'file_url',
+        'mime',
         'added_by',
         'added_on',
         'updated_by',
@@ -22,21 +23,7 @@ class Truck_attachment extends MYTModel
 
     public function __construct()
     {
-        parent::__construct();
         $this->table = 'truck_attachment';
-    }
-
-    public function get_by_truck_id($truck_id)
-    {
-        $database = \Config\Database::connect();
-        $sql = <<<EOT
-SELECT *
-FROM truck_attachment
-WHERE truck_id = ?
-  AND is_deleted = 0
-ORDER BY added_on DESC
-EOT;
-        $query = $database->query($sql, [$truck_id]);
-        return $query ? $query->getResultArray() : false;
+        parent::__construct();
     }
 }

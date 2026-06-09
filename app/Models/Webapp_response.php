@@ -1,6 +1,7 @@
 <?php
 
 namespace App\Models;
+use App\Core\MYT_Model;
 
 use CodeIgniter\Model;
 

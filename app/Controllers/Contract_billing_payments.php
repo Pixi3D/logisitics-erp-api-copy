@@ -2,354 +2,197 @@
 
 namespace App\Controllers;
 
-class Contract_billing_payments extends MYTController
+use App\Core\MYT_Controller;
+use App\Models\Contract_billing_payment;
+use App\Models\Contract_billing_payment_attachment;
+use App\Models\Contract_billing;
+
+class Contract_billing_payments extends MYT_Controller
 {
-    protected $contractBillingPaymentModel;
-    protected $contractBillingPaymentAttachmentModel;
-    protected $contractBillingModel;
-    protected $webappResponseModel;
+    protected $contract_billing_payment;
+    protected $contract_billing_payment_attachment;
+    protected $contract_billing;
 
-    public function __construct()
+    public function initController($request, $response, $logger)
     {
-        $this->api_key      = $_SERVER['HTTP_API_KEY']  ?? '';
-        $this->user_key     = $_SERVER['HTTP_USER_KEY'] ?? '';
-        $this->requested_by = $this->user_key;
+        $this->public_page = true;
+        parent::initController($request, $response, $logger);
+        helper(['filesystem', 'text']);
         $this->_load_essentials();
-    }
-
-    public function index()
-    {
-        if (($response = $this->_api_verification('contract_billing_payments', 'index')) !== true)
-            return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        if (!$payments = $this->contractBillingPaymentModel->get_all()) {
-            $response = $this->failNotFound('No payments found.');
-        } else {
-            $response = $this->respond(['data' => $payments, 'status' => 'success']);
-        }
-
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
-    }
-
-    // GET contract_billing_payments/search
-    public function search()
-    {
-        if (($response = $this->_api_verification('contract_billing_payments', 'search')) !== true)
-            return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $filters = [
-            'billing_id'     => $this->request->getVar('billing_id')     ?: null,
-            'payment_method' => $this->request->getVar('payment_method') ?: null,
-            'date_from'      => $this->request->getVar('date_from')      ?: null,
-            'date_to'        => $this->request->getVar('date_to')        ?: null,
-            'customer_id'    => $this->request->getVar('customer_id')    ?: null,
-        ];
-
-        if (!$payments = $this->contractBillingPaymentModel->search($filters)) {
-            $response = $this->failNotFound('No payments found.');
-        } else {
-            $response = $this->respond(['data' => $payments, 'status' => 'success']);
-        }
-
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
-    }
-
-    // GET contract_billing_payments/details
-    public function details()
-    {
-        if (($response = $this->_api_verification('contract_billing_payments', 'details')) !== true)
-            return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $payment_id = $this->request->getVar('payment_id');
-
-        if (!$payment = $this->contractBillingPaymentModel->get_details_by_id($payment_id)) {
-            $response = $this->failNotFound('Payment not found.');
-        } else {
-            $response = $this->respond(['data' => $payment, 'status' => 'success']);
-        }
-
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
-    }
-
-    // POST contract_billing_payments/create
-    public function create()
-    {
-        if (($response = $this->_api_verification('contract_billing_payments', 'create')) !== true)
-            return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $billing_id     = $this->request->getVar('billing_id');
-        $payment_method = $this->request->getVar('payment_method');
-        $amount         = $this->request->getVar('amount');
-        $payment_date   = $this->request->getVar('payment_date');
-
-        if (!$billing_id || !$payment_method || !$amount || !$payment_date) {
-            $response = $this->fail('billing_id, payment_method, amount, and payment_date are required.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        if (!$billing = $this->contractBillingModel->get_details_by_id($billing_id)) {
-            $response = $this->failNotFound('Billing not found.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        $check_date    = $this->request->getVar('check_date');
-        $deposit_date  = $this->request->getVar('deposit_date');
-        $transfer_date = $this->request->getVar('transfer_date');
-
-        $data = [
-            'billing_id'       => $billing_id,
-            'payment_date'     => $payment_date,
-            'payment_method'   => $payment_method,
-            'amount'           => $amount,
-            'reference_number' => $this->request->getVar('reference_number') ?: null,
-            'check_number'     => $this->request->getVar('check_number')     ?: null,
-            'check_date'       => $this->request->getVar('check_date')       ?: null,
-            'bank_name'        => $this->request->getVar('bank_name')        ?: null,
-            'deposit_date'     => $this->request->getVar('deposit_date')     ?: null,
-            'deposited_to'     => $this->request->getVar('deposited_to')     ?: null,
-            'transfer_date'    => $this->request->getVar('transfer_date')    ?: null,
-            'remarks'          => $this->request->getVar('remarks')          ?: null,
-            'added_by'         => $this->requested_by,
-            'added_on'         => date('Y-m-d H:i:s'),
-        ];
-
-        $this->db = db_connect();
-        $this->db->transBegin();
-
-        if (!$this->contractBillingPaymentModel->insert($data)) {
-            $this->db->transRollback();
-            $db_error = $this->db->error();
-            $response = $this->fail('Unable to record payment: ' . $db_error['message']);
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        // Recompute billing balance and status
-        if (!$this->_recompute_billing($billing_id)) {
-            $this->db->transRollback();
-            $response = $this->fail('Payment saved but failed to update billing balance.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        $payment_id = $this->contractBillingPaymentModel->getInsertID();
-        $this->db->transCommit();
-        $response = $this->respond(['status' => 'success', 'response' => 'Payment recorded successfully.', 'payment_id' => $payment_id]);
-
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
-    }
-
-    // POST contract_billing_payments/delete
-    public function delete($id = null)
-    {
-        if (($response = $this->_api_verification('contract_billing_payments', 'delete')) !== true)
-            return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $payment_id = $this->request->getVar('payment_id');
-
-        if (!$payment = $this->contractBillingPaymentModel->get_details_by_id($payment_id)) {
-            $response = $this->failNotFound('Payment not found.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        $billing_id = $payment['billing_id'];
-
-        $data = [
-            'is_deleted' => 1,
-            'updated_by' => $this->requested_by,
-            'updated_on' => date('Y-m-d H:i:s'),
-        ];
-
-        $this->db = db_connect();
-        $this->db->transBegin();
-
-        $this->contractBillingPaymentModel->custom_update(['id' => $payment_id, 'is_deleted' => 0], $data);
-
-        if ($this->db->error()['code']) {
-            $this->db->transRollback();
-            $response = $this->fail('Unable to delete payment. Please try again.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        // Recompute billing balance and status after deletion
-        if (!$this->_recompute_billing($billing_id)) {
-            $this->db->transRollback();
-            $response = $this->fail('Payment deleted but failed to update billing balance.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
-        }
-
-        $this->db->transCommit();
-        $response = $this->respond(['status' => 'success', 'response' => 'Payment deleted successfully.']);
-
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
-    }
-
-    /**
-     * Recompute amount_paid, balance, and status for a billing.
-     * Called after every payment create or delete.
-     * Returns true on success, false on DB error.
-     */
-    private function _recompute_billing($billing_id)
-    {
-        $billing = $this->contractBillingModel->get_details_by_id($billing_id);
-        if (!$billing) return false;
-
-        $grand_total = (float) $billing['grand_total'];
-        $amount_paid = $this->contractBillingPaymentModel->get_total_paid($billing_id);
-        $balance     = $grand_total - $amount_paid;
-
-        if ($balance <= 0) {
-            $status = 'closed_bill';
-        } else {
-            $status = 'open_bill';
-        }
-
-        $this->contractBillingModel->custom_update(
-            ['id' => $billing_id, 'is_deleted' => 0],
-            [
-                'amount_paid' => $amount_paid,
-                'balance'     => max(0, $balance),
-                'status'      => $status,
-                'updated_by'  => $this->requested_by,
-                'updated_on'  => date('Y-m-d H:i:s'),
-            ]
-        );
-
-        return !$this->db->error()['code'];
     }
 
     protected function _load_essentials()
     {
-        $this->contractBillingPaymentModel           = model('App\Models\Contract_billing_payment');
-        $this->contractBillingPaymentAttachmentModel = model('App\Models\Contract_billing_payment_attachment');
-        $this->contractBillingModel                  = model('App\Models\Contract_billing');
-        $this->webappResponseModel                   = model('App\Models\Webapp_response');
+        $this->contract_billing_payment            = new Contract_billing_payment();
+        $this->contract_billing_payment_attachment = new Contract_billing_payment_attachment();
+        $this->contract_billing                    = new Contract_billing();
+        $this->db                                  = \Config\Database::connect();
     }
 
-
-    // GET contract_billing_payments/get_attachments
-    public function get_attachments()
+    public function get()
     {
-        if (($response = $this->_api_verification('contract_billing_payments', 'get_attachments')) !== true)
-            return $response;
+        if (($response = $this->_api_validation()) !== true) return $response;
 
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
+        $payment_id = $this->payload['payment_id'] ?? null;
+        $filters = [
+            'billing_id'     => $this->payload['billing_id']     ?? null,
+            'payment_method' => $this->payload['payment_method'] ?? null,
+            'date_from'      => $this->payload['date_from']      ?? null,
+            'date_to'        => $this->payload['date_to']        ?? null,
+            'customer_id'    => $this->payload['customer_id']    ?? null,
+        ];
 
-        $payment_id  = $this->request->getVar('payment_id');
-        $attachments = $this->contractBillingPaymentAttachmentModel->get_by_payment_id($payment_id) ?: [];
+        $payments = $this->contract_billing_payment->get_details($payment_id, $filters) ?: [];
+        $response_status = empty($payments) ? FAIL_NOT_FOUND : SUCCESS;
+        $response        = empty($payments) ? ['No payments found.'] : ['data' => $payment_id ? $payments[0] : $payments];
 
-        $response = $this->respond(['data' => $attachments, 'status' => 'success']);
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+        return $this->_create_response($response_status, $response);
     }
 
-    // POST contract_billing_payments/upload_attachment
-    public function upload_attachment()
+    public function create()
     {
-        if (($response = $this->_api_verification('contract_billing_payments', 'upload_attachment')) !== true)
-            return $response;
+        if (($response = $this->_api_validation()) !== true) return $response;
 
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
+        $this->db->transBegin();
 
-        $payment_id = $this->request->getVar('payment_id');
-        $files      = $this->request->getFileMultiple('attachments') ?? [];
-
-        if (empty($files)) {
-            $response = $this->fail('No files uploaded.');
-            $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-            return $response;
+        if (!$payment_id = $this->_attempt_create()) {
+            $this->db->transRollback();
+            return $this->_create_response(FAIL, ['Failed to record payment.']);
+        } elseif (($this->request->getFileMultiple('attachments') ? true : false) && !$this->_upload_attachments($payment_id, 'assets/payments/')) {
+            $this->db->transRollback();
+            return $this->fail(['response' => 'Failed to upload attachments.', 'status' => 'error']);
         }
 
-        $upload_path = WRITEPATH . 'uploads/payment_attachments/';
-        if (!is_dir($upload_path)) mkdir($upload_path, 0755, true);
+        $this->db->transCommit();
+        return $this->_create_response(SUCCESS, ['payment_id' => $payment_id, 'message' => 'Payment recorded successfully.']);
+    }
+
+    private function _attempt_create()
+    {
+        $billing_id = $this->payload['billing_id'];
+        $amount     = $this->payload['amount'];
+        
+        $billing = $this->contract_billing->get_details($billing_id);
+        if (empty($billing)) return false;
+        $billing = $billing[0];
+
+        $values = [
+            'billing_id'           => $billing_id,
+            'payment_date'         => $this->payload['payment_date'],
+            'payment_method'       => $this->payload['payment_method'],
+            'amount'               => $amount,
+            'reference_number'     => $this->payload['reference_number']     ?? null,
+            'check_number'         => $this->payload['check_number']         ?? null,
+            'check_date'           => $this->payload['check_date']           ?? null,
+            'bank_name'            => $this->payload['bank_name']            ?? null,
+            'deposit_date'         => $this->payload['deposit_date']         ?? null,
+            'deposited_to'         => $this->payload['deposited_to']         ?? null,
+            'deposited_to_bank_id' => $this->payload['deposited_to_bank_id'] ?? null,
+            'transfer_date'        => $this->payload['transfer_date']        ?? null,
+            'remarks'              => $this->payload['remarks']              ?? null,
+            'added_by'             => $this->payload['requester'],
+            'added_on'             => date('Y-m-d H:i:s'),
+        ];
+
+        if (!$payment_id = $this->contract_billing_payment->insert($values)) return false;
+        if (!$this->_recompute_billing($billing_id)) return false;
+
+        if (in_array($this->payload['payment_method'], ['check', 'bank_transfer']) && !empty($this->payload['deposited_to_bank_id'])) {
+            $this->db->query('UPDATE bank SET current_bal = current_bal + ?, updated_by = ?, updated_on = ? WHERE id = ? AND is_deleted = 0', [$amount, $this->payload['requester'], date('Y-m-d H:i:s'), $this->payload['deposited_to_bank_id']]);
+        }
+
+        $this->db->query('UPDATE customer SET credit_balance = credit_balance + ?, updated_by = ?, updated_on = ? WHERE id = ? AND is_deleted = 0', [$amount, $this->payload['requester'], date('Y-m-d H:i:s'), $billing['customer_id']]);
+
+        return $payment_id;
+    }
+
+    public function delete()
+    {
+        if (($response = $this->_api_validation()) !== true) return $response;
+
+        $payment_id = $this->payload['payment_id'];
+        $where      = ['id' => $payment_id, 'is_deleted' => 0];
+
+        $this->db->transBegin();
+
+        $payment = $this->contract_billing_payment->select('', $where, 1);
+        if (!$payment) {
+            $this->db->transRollback();
+            return $this->_create_response(FAIL_NOT_FOUND, ['Payment not found.']);
+        }
+
+        if (!$this->contract_billing_payment->update($where, ['is_deleted' => 1, 'updated_by' => $this->payload['requester'], 'updated_on' => date('Y-m-d H:i:s')])) {
+            $this->db->transRollback();
+            return $this->_create_response(FAIL, ['Failed to delete payment.']);
+        }
+
+        if (!$this->_recompute_billing($payment->billing_id)) {
+            $this->db->transRollback();
+            return $this->_create_response(FAIL, ['Failed to recompute billing balance.']);
+        }
+
+        $this->db->transCommit();
+        return $this->_create_response(SUCCESS, ['message' => 'Payment deleted successfully.']);
+    }
+
+    private function _recompute_billing($billing_id)
+    {
+        $billing = $this->contract_billing->get_details($billing_id);
+        if (empty($billing)) return false;
+
+        $grand_total = (float) $billing[0]['grand_total'];
+        $amount_paid = $this->contract_billing_payment->get_total_paid($billing_id);
+        $balance     = $grand_total - $amount_paid;
+
+        $status = $balance <= 0 ? 'closed_bill' : ($amount_paid > 0 ? 'partial' : 'open_bill');
+
+        return $this->contract_billing->update(['id' => $billing_id], ['amount_paid' => $amount_paid, 'balance' => max(0, $balance), 'status' => $status, 'updated_by' => $this->payload['requester'], 'updated_on' => date('Y-m-d H:i:s')]);
+    }
+
+    public function _upload_attachments($payment_id, $path)
+    {
+        $files     = $this->request->getFileMultiple('attachments');
+        $file_path = $path . $payment_id;
+
+        if (empty($files)) return false;
+
+        $dir = $file_path . '/';
+        if (!is_dir($dir)) {
+            mkdir($dir, 0755, true);
+            write_file($dir . 'index.html', 'Directory access is forbidden.');
+        }
 
         foreach ($files as $file) {
-            if (!$file->isValid()) continue;
-            $new_name  = $file->getRandomName();
-            $file->move($upload_path, $new_name);
-            $this->contractBillingPaymentAttachmentModel->insert([
-                'payment_id' => $payment_id,
-                'file_name'  => $file->getClientName(),
-                'file_path'  => 'payment_attachments/' . $new_name,
-                'added_by'   => $this->requested_by,
-                'added_on'   => date('Y-m-d H:i:s'),
-            ]);
-        }
+            if (!$file->isValid() || $file->hasMoved()) continue;
 
-        $response = $this->respond(['status' => 'success', 'response' => 'Attachments uploaded.']);
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+            $file_name = $file->getClientName();
+            $mime_type = $file->getMimeType();
+
+            if (empty($this->contract_billing_payment_attachment->select('', ['payment_id' => $payment_id, 'file_name' => $file_name, 'is_deleted' => 0]))) {
+                $new_name = $file->getRandomName();
+                $file->move($dir, $new_name);
+
+                $this->contract_billing_payment_attachment->insert([
+                    'payment_id' => $payment_id, 'file_name' => $file_name, 'file_path' => $file_path . '/' . $new_name,
+                    'file_url'   => base_url($file_path . '/' . $new_name), 'mime' => $mime_type,
+                    'added_by'   => $this->payload['requester'], 'added_on' => date('Y-m-d H:i:s'),
+                ]);
+            }
+        }
+        return true;
     }
 
-    // POST contract_billing_payments/delete_attachment
+    public function get_attachments()
+    {
+        if (($response = $this->_api_validation()) !== true) return $response;
+        $attachments = $this->contract_billing_payment_attachment->select('', ['payment_id' => $this->payload['payment_id'], 'is_deleted' => 0]) ?: [];
+        return $this->_create_response(SUCCESS, ['data' => $attachments]);
+    }
+
     public function delete_attachment()
     {
-        if (($response = $this->_api_verification('contract_billing_payments', 'delete_attachment')) !== true)
-            return $response;
-
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $attachment_id = $this->request->getVar('attachment_id');
-        $this->contractBillingPaymentAttachmentModel->custom_update(
-            ['id' => $attachment_id, 'is_deleted' => 0],
-            ['is_deleted' => 1, 'updated_by' => $this->requested_by, 'updated_on' => date('Y-m-d H:i:s')]
-        );
-
-        $response = $this->respond(['status' => 'success', 'response' => 'Attachment deleted.']);
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
-    }
-
-    // GET contract_billing_payments/download_attachment
-    public function download_attachment()
-    {
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
-
-        $file_path = WRITEPATH . 'uploads/' . $this->request->getVar('file_path');
-        $file_name = $this->request->getVar('file_name');
-
-        if (!file_exists($file_path)) {
-            return $this->failNotFound('File not found.');
-        }
-
-        return $this->response->download($file_path, null)->setFileName($file_name);
+        if (($response = $this->_api_validation()) !== true) return $response;
+        $this->contract_billing_payment_attachment->update(['id' => $this->payload['attachment_id']], ['is_deleted' => 1, 'updated_by' => $this->payload['requester'], 'updated_on' => date('Y-m-d H:i:s')]);
+        return $this->_create_response(SUCCESS, ['message' => 'Attachment deleted successfully.']);
     }
 }

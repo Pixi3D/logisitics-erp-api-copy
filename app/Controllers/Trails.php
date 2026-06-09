@@ -2,43 +2,37 @@
 
 namespace App\Controllers;
 
+use App\Core\MYT_Controller;
 use App\Models\Webapp_log;
-use App\Models\Webapp_response;
 
-class Trail extends MYTController
+class Trails extends MYT_Controller
 {
     protected $webappLogModel;
-    protected $webappResponseModel;
 
-    public function __construct()
+    public function initController($request, $response, $logger)
     {
-        $this->api_key      = $_SERVER['HTTP_API_KEY']  ?? '';
-        $this->user_key     = $_SERVER['HTTP_USER_KEY'] ?? '';
-        $this->requested_by = $this->user_key;
-        $this->webappLogModel      = new Webapp_log();
-        $this->webappResponseModel = new Webapp_response();
+        $this->public_page = true;
+        parent::initController($request, $response, $logger);
+        $this->_load_essentials();
     }
 
-    public function index()
+    protected function _load_essentials()
     {
-        if (($response = $this->_api_verification('trail', 'index')) !== true)
-            return $response;
+        $this->webappLogModel = new Webapp_log();
+    }
 
-        $token = $this->request->getVar('token');
-        if (($response = $this->_verify_requester($token)) !== true)
-            return $response;
+    public function get()
+    {
+        if (($response = $this->_api_validation()) !== true) return $response;
 
-        $controller = $this->request->getVar('table_name') ?: null;
-        $search     = $this->request->getVar('search')     ?: null;
+        $controller = $this->payload['table_name'] ?? null;
+        $search     = $this->payload['search']     ?? null;
 
         $trails = $this->webappLogModel->get_all($controller, $search);
-        if ($trails === false) {
-            $response = $this->failNotFound('No trail records found.');
-        } else {
-            $response = $this->respond(['data' => $trails, 'status' => 'success']);
-        }
+        
+        $response_status = empty($trails) ? FAIL_NOT_FOUND : SUCCESS;
+        $response        = empty($trails) ? ['No trail records found.'] : ['data' => $trails];
 
-        $this->webappResponseModel->record_response($this->webapp_log_id, $response);
-        return $response;
+        return $this->_create_response($response_status, $response);
     }
 }
